@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ease, isVisibleAt, transformAt } from './interpolate';
+import { ease, isAnimated, isVisibleAt, keyHas, keyProps, transformAt } from './interpolate';
 import {
   addKeyframe,
   applyTransformEdit,
@@ -10,6 +10,7 @@ import {
   removeKeyframe,
   removeLayer,
   setFps,
+  setKeyframeEasing,
   setObjectRange,
 } from './ops';
 import { newDrawing, newProject, newShape, newPanel, newImageObject } from './defaults';
@@ -137,6 +138,136 @@ describe('keyframe interpolation', () => {
     duplicateObject(scene, id);
     removeLayer(scene, scene.layers[0].id);
     expect(JSON.stringify(scene)).toBe(before);
+  });
+});
+
+describe('separate keys per property', () => {
+  /** Box keyed linearly: x 100 -> 900 over frames 0..72, then rotated to 90 at frame 36. */
+  function moveThenSpin() {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    scene = applyTransformEdit(scene, id, { rotation: 90 }, 36, true, 'linear');
+    return { scene, id };
+  }
+  const rotKey = (s: ProjectDoc, id: string, frame: number) => obj(s, id).keyframes.find((k) => k.frame === frame && keyHas(k, 'rotation'))!;
+
+  it('auto-key keys only the property that changed', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    expect(obj(scene, id).keyframes.map((k) => k.props)).toEqual([['position'], ['position']]);
+    expect(isAnimated(obj(scene, id), 'rotation')).toBe(false);
+  });
+
+  it('rotation keeps its own timing while position keeps going', () => {
+    const { scene, id } = moveThenSpin();
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => [k.frame, keyProps(k)])).toEqual([
+      [0, ['position', 'rotation']],
+      [36, ['rotation']],
+      [72, ['position']],
+    ]);
+    // The rotation key at 36 does not stop the slide: x is still halfway there.
+    expect(transformAt(o, 36).x).toBeCloseTo(500);
+    expect(transformAt(o, 18).rotation).toBeCloseTo(45);
+    expect(transformAt(o, 60).rotation).toBe(90);
+  });
+
+  it('dragging one property moves only that property', () => {
+    let { scene, id } = moveThenSpin();
+    const k0 = rotKey(scene, id, 0);
+    scene = moveKeyframe(scene, id, k0.id, 12, 'rotation', 'kf_new');
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => [k.frame, keyProps(k)])).toEqual([
+      [0, ['position']],
+      [12, ['rotation']],
+      [36, ['rotation']],
+      [72, ['position']],
+    ]);
+    expect(o.keyframes[1].id).toBe('kf_new');
+    // The spin now starts at 12 and ends at 36; the slide is unchanged.
+    expect(transformAt(o, 12).rotation).toBe(0);
+    expect(transformAt(o, 24).rotation).toBeCloseTo(45);
+    expect(transformAt(o, 36).x).toBeCloseTo(500);
+  });
+
+  it('dropping a property on another key merges into it', () => {
+    let { scene, id } = moveThenSpin();
+    scene = moveKeyframe(scene, id, rotKey(scene, id, 36).id, 72, 'rotation');
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => [k.frame, keyProps(k)])).toEqual([
+      [0, ['position', 'rotation']],
+      [72, ['position', 'rotation']],
+    ]);
+    expect(transformAt(o, 36).rotation).toBeCloseTo(45);
+  });
+
+  it('easing can differ per property on the same key', () => {
+    let { scene, id } = moveThenSpin();
+    const k0 = obj(scene, id).keyframes[0];
+    scene = setKeyframeEasing(scene, id, k0.id, 'hold', 'rotation');
+    const o = obj(scene, id);
+    expect(o.keyframes[0].eases).toEqual({ rotation: 'hold' });
+    expect(transformAt(o, 18).rotation).toBe(0); // held
+    expect(transformAt(o, 18).x).toBeCloseTo(300); // still linear
+    // Setting the whole key's easing clears the override.
+    scene = setKeyframeEasing(scene, id, k0.id, 'linear');
+    expect(obj(scene, id).keyframes[0].eases).toBeUndefined();
+  });
+
+  it('removing a property key keeps the rest; the last one keeps its value', () => {
+    let { scene, id } = moveThenSpin();
+    scene = removeKeyframe(scene, id, rotKey(scene, id, 0).id, 'rotation');
+    expect(keyProps(obj(scene, id).keyframes[0])).toEqual(['position']);
+    scene = removeKeyframe(scene, id, rotKey(scene, id, 36).id, 'rotation');
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => k.frame)).toEqual([0, 72]);
+    expect(isAnimated(o, 'rotation')).toBe(false);
+    expect(transformAt(o, 10).rotation).toBe(90);
+    expect(transformAt(o, 36).x).toBeCloseTo(500);
+  });
+
+  it('clearing one property keeps the pose at the playhead and the other keys', () => {
+    let { scene, id } = moveThenSpin();
+    scene = clearKeyframes(scene, id, 18, 'rotation');
+    const o = obj(scene, id);
+    expect(isAnimated(o, 'rotation')).toBe(false);
+    expect(o.transform.rotation).toBeCloseTo(45);
+    expect(transformAt(o, 72).x).toBe(900);
+  });
+
+  it('adding a property to an existing key fills in its current value', () => {
+    let { scene, id } = moveThenSpin();
+    scene = addKeyframe(scene, id, 72, 'linear', ['scale']);
+    expect(keyProps(obj(scene, id).keyframes[2])).toEqual(['position', 'scale']);
+    scene = addKeyframe(scene, id, 72);
+    expect(obj(scene, id).keyframes[2].props).toBeUndefined();
+    expect(obj(scene, id).keyframes[2].rotation).toBe(90);
+  });
+
+  it('keys saved before this change still animate every property', () => {
+    const { scene, id } = sceneWithBox();
+    const o = { ...obj(scene, id) };
+    o.keyframes = [
+      { id: 'a', frame: 0, easing: 'linear', ...o.transform },
+      { id: 'b', frame: 10, easing: 'linear', ...o.transform, x: 200, rotation: 40, opacity: 0 },
+    ];
+    const t = transformAt(o, 5);
+    expect([t.x, t.rotation, t.opacity]).toEqual([150, 20, 0.5]);
+  });
+
+  it('changing fps merges property keys that land on one frame', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    scene = applyTransformEdit(scene, id, { rotation: 90 }, 73, true, 'linear');
+    scene = setFps(scene, 12); // 72 -> 36, 73 -> 37
+    scene = setFps(scene, 6); // 36 -> 18, 37 -> 19 (rounds 18.5 up)
+    scene = setFps(scene, 1); // both land on 3
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => [k.frame, keyProps(k)])).toEqual([
+      [0, ['position', 'rotation']],
+      [3, ['position', 'rotation']],
+    ]);
+    expect(transformAt(o, 3)).toMatchObject({ x: 900, rotation: 90 });
   });
 });
 

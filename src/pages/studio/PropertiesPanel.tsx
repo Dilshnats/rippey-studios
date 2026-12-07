@@ -20,7 +20,7 @@ import {
 import { useState } from 'react';
 import { useEditor, useEditorApi } from '@/state/editor';
 import { IconButton, ScrubNumber } from '@/components/ui/kit';
-import { keyframeAt, nextKeyframeFrame, prevKeyframeFrame, transformAt } from '@/model/interpolate';
+import { isAnimated, keyEasing, keyframeAt, keyHas, nextKeyframeFrame, prevKeyframeFrame, transformAt } from '@/model/interpolate';
 import {
   addKeyframe,
   applyTransformEdit,
@@ -35,8 +35,9 @@ import {
   setObjectRange,
   updateObject,
 } from '@/model/ops';
-import type { Easing, ShapeObject, Transform } from '@/model/types';
-import { EASING_LABELS, FPS_OPTIONS } from '@/model/defaults';
+import { ANIM_PROPS, type AnimProp, type Easing, type ShapeObject, type Transform } from '@/model/types';
+import { EASING_LABELS, FPS_OPTIONS, PROP_LABELS } from '@/model/defaults';
+import { PROP_ICONS } from './propIcons';
 import { round } from '@/lib/id';
 import { deleteSelected, duplicateSelected } from './actions';
 import { produce } from 'immer';
@@ -66,9 +67,14 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
   const o = f.obj;
   const t = transformAt(o, frame);
   const kHere = keyframeAt(o, frame);
-  const keyCls = kHere ? 'keyed' : o.keyframes.length ? 'animated' : '';
+  const fullHere = !!kHere && !kHere.props;
+  const keyedHere = (p: AnimProp) => !!kHere && keyHas(kHere, p);
+  /** Field colour: keyed at this frame, animated elsewhere, or still. */
+  const keyCls = (p: AnimProp) => (keyedHere(p) ? 'keyed' : isAnimated(o, p) ? 'animated' : '');
   const locked = f.layer.locked;
-  const activeKey = (selectedKey?.objectId === id && o.keyframes.find((k) => k.id === selectedKey.keyId)) || kHere;
+  const picked = selectedKey?.objectId === id ? o.keyframes.find((k) => k.id === selectedKey.keyId) : undefined;
+  const activeKey = picked || kHere;
+  const activeProp = picked ? selectedKey?.prop : undefined;
   const TypeIcon = o.type === 'image' ? ImageIcon : o.type === 'drawing' ? PenLine : Shapes;
 
   const scaleChange = (axis: 'scaleX' | 'scaleY', pct: number) => {
@@ -119,14 +125,14 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
           {onThumb && <IconButton icon={Camera} size="xs" tip="Use this frame as the project thumbnail" onClick={onThumb} />}
         </h3>
         <div className="prop-grid">
-          <ScrubNumber label="X" value={t.x} digits={1} className={keyCls} onBegin={begin} onEnd={end} onChange={(v) => change({ x: v })} />
-          <ScrubNumber label="Y" value={t.y} digits={1} className={keyCls} onBegin={begin} onEnd={end} onChange={(v) => change({ y: v })} />
-          <ScrubNumber label="W%" value={round(t.scaleX * 100, 1)} digits={1} className={keyCls} onBegin={begin} onEnd={end} onChange={(v) => scaleChange('scaleX', v)} tip="Scale X" />
+          <ScrubNumber label="X" value={t.x} digits={1} className={keyCls('position')} onBegin={begin} onEnd={end} onChange={(v) => change({ x: v })} />
+          <ScrubNumber label="Y" value={t.y} digits={1} className={keyCls('position')} onBegin={begin} onEnd={end} onChange={(v) => change({ y: v })} />
+          <ScrubNumber label="W%" value={round(t.scaleX * 100, 1)} digits={1} className={keyCls('scale')} onBegin={begin} onEnd={end} onChange={(v) => scaleChange('scaleX', v)} tip="Scale X" />
           <div style={{ display: 'flex', gap: 4 }}>
-            <ScrubNumber label="H%" value={round(t.scaleY * 100, 1)} digits={1} className={keyCls} onBegin={begin} onEnd={end} onChange={(v) => scaleChange('scaleY', v)} tip="Scale Y" />
+            <ScrubNumber label="H%" value={round(t.scaleY * 100, 1)} digits={1} className={keyCls('scale')} onBegin={begin} onEnd={end} onChange={(v) => scaleChange('scaleY', v)} tip="Scale Y" />
             <IconButton icon={linkScale ? Link2 : Link2Off} size="sm" tip={linkScale ? 'Scale linked' : 'Scale unlinked'} active={linkScale} onClick={() => setLinkScale(!linkScale)} />
           </div>
-          <ScrubNumber label="°" value={t.rotation} digits={1} className={keyCls} onBegin={begin} onEnd={end} onChange={(v) => change({ rotation: v })} tip="Rotation" />
+          <ScrubNumber label="°" value={t.rotation} digits={1} className={keyCls('rotation')} onBegin={begin} onEnd={end} onChange={(v) => change({ rotation: v })} tip="Rotation" />
           <ScrubNumber
             label="α"
             value={round(t.opacity * 100, 0)}
@@ -134,7 +140,7 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
             min={0}
             max={100}
             suffix="%"
-            className={keyCls}
+            className={keyCls('opacity')}
             onBegin={begin}
             onEnd={end}
             onChange={(v) => change({ opacity: v / 100 })}
@@ -174,10 +180,10 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
               onClick={() => api.getState().setFrame(prevKeyframeFrame(scene, frame, id)!)}
             />
             <button
-              className={`key-btn ${kHere ? 'on' : ''}`}
-              data-tip={kHere ? 'Remove keyframe here' : 'Add keyframe here'}
+              className={`key-btn ${fullHere ? 'on' : kHere ? 'part' : ''}`}
+              data-tip={fullHere ? 'Remove keyframe here' : 'Key all properties here'}
               data-key="K"
-              onClick={() => apply((s) => (kHere ? removeKeyframe(s, id, kHere.id) : addKeyframe(s, id, frame, api.getState().easing)))}
+              onClick={() => apply((s) => (fullHere ? removeKeyframe(s, id, kHere!.id) : addKeyframe(s, id, frame, api.getState().easing)))}
             >
               <Diamond size={14} />
             </button>
@@ -192,9 +198,9 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
             <select
               className="select sm"
               disabled={!activeKey}
-              value={activeKey ? activeKey.easing : ''}
-              onChange={(e) => activeKey && apply((s) => setKeyframeEasing(s, id, activeKey.id, e.target.value as Easing))}
-              data-tip="Easing from this keyframe to the next"
+              value={activeKey ? (activeProp ? keyEasing(activeKey, activeProp) : activeKey.easing) : ''}
+              onChange={(e) => activeKey && apply((s) => setKeyframeEasing(s, id, activeKey.id, e.target.value as Easing, activeProp))}
+              data-tip={activeProp ? `${PROP_LABELS[activeProp]} easing to its next key` : 'Easing from this keyframe to the next'}
               aria-label="Easing"
             >
               {!activeKey && <option value="">Easing</option>}
@@ -205,6 +211,25 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
               ))}
             </select>
             <IconButton icon={X} size="sm" tip="Clear all keyframes (keep current pose)" disabled={!o.keyframes.length} onClick={() => apply((s) => clearKeyframes(s, id, frame))} />
+          </div>
+          <div className="prop-row prop-keys">
+            {ANIM_PROPS.map((p) => {
+              const Icon = PROP_ICONS[p];
+              const on = keyedHere(p);
+              return (
+                <button
+                  key={p}
+                  className={`pkey ${on ? 'on' : isAnimated(o, p) ? 'anim' : ''}`}
+                  data-tip={on ? `${PROP_LABELS[p]}: remove key here` : `${PROP_LABELS[p]}: key here`}
+                  aria-label={`${PROP_LABELS[p]} key`}
+                  aria-pressed={on}
+                  onClick={() => apply((s) => (on ? removeKeyframe(s, id, kHere!.id, p) : addKeyframe(s, id, frame, api.getState().easing, [p])))}
+                >
+                  <Icon size={13} />
+                  <Diamond size={9} />
+                </button>
+              );
+            })}
           </div>
           <div className="prop-row">
             <span className="lab">Visible</span>

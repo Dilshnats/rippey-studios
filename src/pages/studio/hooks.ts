@@ -47,8 +47,8 @@ export function useEditorShortcuts(api: StoreApi<EditorState> | null, enabled = 
       if (k === 'delete' || k === 'backspace') {
         e.preventDefault();
         if (st.selectedKey) {
-          const { objectId, keyId } = st.selectedKey;
-          st.apply((s) => removeKeyframe(s, objectId, keyId));
+          const { objectId, keyId, prop } = st.selectedKey;
+          st.apply((s) => removeKeyframe(s, objectId, keyId, prop));
         } else deleteSelected(api);
         return;
       }
@@ -112,8 +112,9 @@ export function useEditorShortcuts(api: StoreApi<EditorState> | null, enabled = 
           const id = st.selectedId;
           const f = findObject(st.scene, id);
           if (!f) return;
+          // K: key every property here; on a full key it removes the key instead.
           const here = keyframeAt(f.obj, st.frame);
-          st.apply((s) => (here ? removeKeyframe(s, id, here.id) : addKeyframe(s, id, st.frame, st.easing)));
+          st.apply((s) => (here && !here.props ? removeKeyframe(s, id, here.id) : addKeyframe(s, id, st.frame, st.easing)));
           return;
         }
       }

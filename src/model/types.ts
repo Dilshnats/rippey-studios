@@ -21,11 +21,30 @@ export type TransformKey = (typeof TRANSFORM_KEYS)[number];
 
 export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
 
-/** A keyframe stores the full transform at one frame; `easing` shapes the segment that starts here. */
+/** Property groups that can be keyed on their own timing. */
+export const ANIM_PROPS = ['position', 'rotation', 'scale', 'opacity'] as const;
+export type AnimProp = (typeof ANIM_PROPS)[number];
+
+export const PROP_FIELDS: Record<AnimProp, readonly TransformKey[]> = {
+  position: ['x', 'y'],
+  rotation: ['rotation'],
+  scale: ['scaleX', 'scaleY'],
+  opacity: ['opacity'],
+};
+
+/**
+ * A keyframe at one frame. `easing` shapes the segment that starts here.
+ * `props` lists the property groups this key sets; when it is missing the key
+ * sets all of them (keys saved before per-property keys existed look like this).
+ * Values of groups not listed are ignored by interpolation.
+ */
 export interface Keyframe extends Transform {
   id: ID;
   frame: number;
   easing: Easing;
+  props?: AnimProp[];
+  /** Per-group easing that overrides `easing`. */
+  eases?: Partial<Record<AnimProp, Easing>>;
 }
 
 interface ObjectBase {
@@ -34,7 +53,7 @@ interface ObjectBase {
   /** Untransformed size of the object's content box. */
   width: number;
   height: number;
-  /** Used when the object has no keyframes. */
+  /** Values for every property group that has no keyframes. */
   transform: Transform;
   /** Sorted by frame, unique frames. */
   keyframes: Keyframe[];

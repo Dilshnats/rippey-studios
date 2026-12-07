@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -21,10 +22,22 @@ import { useEditor, useEditorApi } from '@/state/editor';
 import { IconButton } from '@/components/ui/kit';
 import { askText, openMenu } from '@/components/ui/overlays';
 import { timecode } from '@/lib/time';
-import { nextKeyframeFrame, prevKeyframeFrame } from '@/model/interpolate';
-import { addMarker, moveKeyframe, removeKeyframe, removeMarker, setKeyframeEasing, setObjectRange, shiftObjectTime } from '@/model/ops';
-import { EASING_LABELS } from '@/model/defaults';
-import type { Easing } from '@/model/types';
+import { keyEasing, keyHas, keyProps, nextKeyframeFrame, prevKeyframeFrame } from '@/model/interpolate';
+import {
+  addKeyframe,
+  addMarker,
+  findObject,
+  moveKeyframe,
+  removeKeyframe,
+  removeMarker,
+  setKeyframeEasing,
+  setObjectRange,
+  shiftObjectTime,
+} from '@/model/ops';
+import { EASING_LABELS, PROP_LABELS } from '@/model/defaults';
+import { ANIM_PROPS, type AnimProp, type Easing } from '@/model/types';
+import { uid } from '@/lib/id';
+import { PROP_ICONS } from './propIcons';
 
 const PAD = 12;
 
@@ -51,6 +64,8 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
   const set = useEditor((s) => s.set);
   const [ppf, setPpf] = useState(0);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  /** Objects showing their Position / Rotation / Size / Opacity rows. */
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
   const namesRef = useRef<HTMLDivElement>(null);
   const total = scene.durationFrames;
@@ -81,13 +96,21 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
   }, [frame, ppf]);
 
   const rows = useMemo(() => {
-    const out: ({ kind: 'layer'; layerId: string } | { kind: 'obj'; layerId: string; objectId: string })[] = [];
+    const out: (
+      | { kind: 'layer'; layerId: string }
+      | { kind: 'obj'; layerId: string; objectId: string }
+      | { kind: 'prop'; layerId: string; objectId: string; prop: AnimProp }
+    )[] = [];
     for (const l of [...scene.layers].reverse()) {
       out.push({ kind: 'layer', layerId: l.id });
-      if (!collapsed[l.id]) for (const o of [...l.objects].reverse()) out.push({ kind: 'obj', layerId: l.id, objectId: o.id });
+      if (collapsed[l.id]) continue;
+      for (const o of [...l.objects].reverse()) {
+        out.push({ kind: 'obj', layerId: l.id, objectId: o.id });
+        if (expanded[o.id]) for (const prop of ANIM_PROPS) out.push({ kind: 'prop', layerId: l.id, objectId: o.id, prop });
+      }
     }
     return out;
-  }, [scene.layers, collapsed]);
+  }, [scene.layers, collapsed, expanded]);
 
   const layerById = (id: string) => scene.layers.find((l) => l.id === id)!;
   const objById = (lid: string, oid: string) => layerById(lid).objects.find((o) => o.id === oid)!;
@@ -135,7 +158,7 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
   };
 
   // ---------- generic drag helper ----------
-  const dragFrames = (e: React.PointerEvent, onDelta: (df: number) => void, onClick?: () => void) => {
+  const dragFrames = (e: React.PointerEvent, onDelta: (df: number) => void, onClick?: () => void, onEnd?: () => void) => {
     e.stopPropagation();
     if (e.button !== 0) return;
     const el = e.currentTarget as HTMLElement;
@@ -157,27 +180,44 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
-      if (started) api.getState().end();
-      else onClick?.();
+      if (started) {
+        api.getState().end();
+        onEnd?.();
+      } else onClick?.();
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
   };
 
-  const keyMenu = (e: React.MouseEvent, objectId: string, keyId: string) => {
+  /** Right-click menu for a key; with `prop`, for that property's part of it. */
+  const keyMenu = (e: React.MouseEvent, objectId: string, keyId: string, prop?: AnimProp) => {
     e.preventDefault();
     e.stopPropagation();
     api.getState().select(objectId);
-    set({ selectedKey: { objectId, keyId } });
+    set({ selectedKey: { objectId, keyId, prop } });
+    const k = findObject(api.getState().scene, objectId)?.obj.keyframes.find((kf) => kf.id === keyId);
+    const current = k && (prop ? keyEasing(k, prop) : k.eases ? undefined : k.easing);
     openMenu({ x: e.clientX, y: e.clientY }, [
-      ...Object.entries(EASING_LABELS).map(([k, v]) => ({
-        label: v,
-        onClick: () => api.getState().apply((s) => setKeyframeEasing(s, objectId, keyId, k as Easing)),
+      ...Object.entries(EASING_LABELS).map(([id, label]) => ({
+        label,
+        icon: id === current ? <Check size={14} /> : <span style={{ width: 14 }} />,
+        onClick: () => api.getState().apply((s) => setKeyframeEasing(s, objectId, keyId, id as Easing, prop)),
       })),
       { divider: true, label: '' },
-      { label: 'Delete keyframe', icon: <Trash size={14} />, danger: true, onClick: () => api.getState().apply((s) => removeKeyframe(s, objectId, keyId)) },
+      {
+        label: prop ? `Delete ${PROP_LABELS[prop].toLowerCase()} key` : 'Delete keyframe',
+        icon: <Trash size={14} />,
+        danger: true,
+        onClick: () => api.getState().apply((s) => removeKeyframe(s, objectId, keyId, prop)),
+      },
     ]);
+  };
+
+  /** Select the `prop` key at `f` (after a property key was dragged it may have a new id). */
+  const selectPropKeyAt = (objectId: string, f: number, prop: AnimProp) => {
+    const k = findObject(api.getState().scene, objectId)?.obj.keyframes.find((kf) => kf.frame === f && keyHas(kf, prop));
+    if (k) set({ selectedKey: { objectId, keyId: k.id, prop } });
   };
 
   const { minor, major } = tickStep(ppf || 1, scene.fps);
@@ -280,8 +320,34 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
                 );
               }
               const o = objById(r.layerId, r.objectId);
+              if (r.kind === 'prop') {
+                const Icon = PROP_ICONS[r.prop];
+                const animated = o.keyframes.some((k) => keyHas(k, r.prop));
+                return (
+                  <div
+                    key={`${o.id}:${r.prop}`}
+                    className={`tl-name prop ${animated ? 'anim' : ''}`}
+                    onClick={() => api.getState().select(o.id)}
+                    data-tip={`${PROP_LABELS[r.prop]} keys · double-click the row to add one`}
+                  >
+                    <Icon size={12} />
+                    <span>{PROP_LABELS[r.prop]}</span>
+                  </div>
+                );
+              }
+              const open = !!expanded[o.id];
               return (
                 <div key={o.id} className={`tl-name obj ${o.id === selectedId ? 'sel' : ''}`} onClick={() => api.getState().select(o.id)}>
+                  <span
+                    className="tw"
+                    data-tip={open ? 'Hide property rows' : 'Show position, rotation, size and opacity keys'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpanded({ ...expanded, [o.id]: !open });
+                    }}
+                  >
+                    {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </span>
                   <span>{o.name}</span>
                 </div>
               );
@@ -332,6 +398,60 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
                 );
               }
               const o = objById(r.layerId, r.objectId);
+              if (r.kind === 'prop') {
+                const p = r.prop;
+                return (
+                  <div
+                    key={`${o.id}:${p}`}
+                    className="tl-row prop"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      api.getState().select(o.id);
+                      api.getState().setFrame(frameAt(e.clientX));
+                    }}
+                    onDoubleClick={(e) => {
+                      const f = frameAt(e.clientX);
+                      api.getState().apply((s) => addKeyframe(s, o.id, f, api.getState().easing, [p]));
+                      selectPropKeyAt(o.id, f, p);
+                    }}
+                  >
+                    {o.keyframes
+                      .filter((k) => keyHas(k, p))
+                      .map((k) => {
+                        const e = keyEasing(k, p);
+                        return (
+                          <div
+                            key={k.id}
+                            className={`tl-key ${k.frame === frame ? 'filled' : ''} ${selectedKey?.keyId === k.id && selectedKey.prop === p ? 'sel' : ''} ${e === 'hold' ? 'hold' : ''}`}
+                            style={{ left: x(k.frame) }}
+                            data-tip={`${PROP_LABELS[p]} · frame ${k.frame} · ${EASING_LABELS[e]} · drag to move · right-click for easing`}
+                            onContextMenu={(ev) => keyMenu(ev, o.id, k.id, p)}
+                            onDoubleClick={(ev) => ev.stopPropagation()}
+                            onPointerDown={(ev) => {
+                              if (ev.button !== 0) return;
+                              api.getState().select(o.id);
+                              set({ selectedKey: { objectId: o.id, keyId: k.id, prop: p } });
+                              const startFrame = k.frame;
+                              const newId = uid('kf');
+                              let to = startFrame;
+                              dragFrames(
+                                ev,
+                                (df) => {
+                                  to = Math.max(0, Math.min(total - 1, startFrame + df));
+                                  api.getState().preview((base) => moveKeyframe(base, o.id, k.id, to, p, newId));
+                                  api.getState().setFrame(to);
+                                  selectPropKeyAt(o.id, to, p);
+                                },
+                                () => api.getState().setFrame(k.frame),
+                                () => selectPropKeyAt(o.id, to, p),
+                              );
+                            }}
+                          />
+                        );
+                      })}
+                  </div>
+                );
+              }
               const inF = o.inFrame ?? 0;
               const outF = o.outFrame ?? total - 1;
               const sel = o.id === selectedId;
@@ -380,9 +500,9 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
                   {o.keyframes.map((k) => (
                     <div
                       key={k.id}
-                      className={`tl-key ${k.frame === frame ? 'filled' : ''} ${selectedKey?.keyId === k.id ? 'sel' : ''} ${k.easing === 'hold' ? 'hold' : ''}`}
+                      className={`tl-key ${k.frame === frame ? 'filled' : ''} ${selectedKey?.keyId === k.id && !selectedKey.prop ? 'sel' : ''} ${k.easing === 'hold' ? 'hold' : ''} ${k.props ? 'part' : ''}`}
                       style={{ left: x(k.frame) }}
-                      data-tip={`Frame ${k.frame} · ${EASING_LABELS[k.easing]} · drag to move · right-click for easing`}
+                      data-tip={`Frame ${k.frame} · ${k.props ? keyProps(k).map((p) => PROP_LABELS[p]).join(', ') : 'All properties'} · ${EASING_LABELS[k.easing]} · drag to move · right-click for easing`}
                       onContextMenu={(e) => keyMenu(e, o.id, k.id)}
                       onPointerDown={(e) => {
                         if (e.button !== 0) return;

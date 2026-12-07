@@ -2,9 +2,9 @@
 // which keeps undo/redo cheap and makes everything here easy to unit test.
 import { produce, type Draft } from 'immer';
 import { uid, clamp } from '@/lib/id';
-import type { Easing, Keyframe, Layer, Scene, SceneObject, Transform, TransformKey } from './types';
-import { TRANSFORM_KEYS } from './types';
-import { pickTransform, transformAt } from './interpolate';
+import type { AnimProp, Easing, Keyframe, Layer, Scene, SceneObject, Transform, TransformKey } from './types';
+import { ANIM_PROPS, PROP_FIELDS, TRANSFORM_KEYS } from './types';
+import { keyEasing, keyframeAt, keyHas, keyProps, pickTransform, propOfField, transformAt } from './interpolate';
 import { newLayer } from './defaults';
 import { normalizeDrawing } from './strokes';
 
@@ -37,8 +37,51 @@ function sortKeys(o: Draft<SceneObject>) {
   o.keyframes.sort((a, b) => a.frame - b.frame);
 }
 
-function makeKey(frame: number, t: Transform, easing: Easing): Keyframe {
-  return { id: uid('kf'), frame, easing, ...pickTransform(t) };
+function makeKey(frame: number, t: Transform, easing: Easing, props?: readonly AnimProp[], id = uid('kf')): Keyframe {
+  const k: Keyframe = { id, frame, easing, ...pickTransform(t) };
+  if (props && props.length < ANIM_PROPS.length) k.props = ANIM_PROPS.filter((p) => props.includes(p));
+  return k;
+}
+
+function copyProp(dst: Transform, src: Transform, p: AnimProp) {
+  for (const f of PROP_FIELDS[p]) dst[f] = src[f];
+}
+
+/** Sets which groups a key holds (canonical order; all groups = no list) and drops easing overrides that no longer apply. */
+function setProps(k: Keyframe, list: readonly AnimProp[]) {
+  const props = ANIM_PROPS.filter((p) => list.includes(p));
+  if (props.length === ANIM_PROPS.length) delete k.props;
+  else k.props = props;
+  if (k.eases) {
+    for (const p of Object.keys(k.eases) as AnimProp[]) if (!props.includes(p) || k.eases[p] === k.easing) delete k.eases[p];
+    if (Object.keys(k.eases).length === 0) delete k.eases;
+  }
+}
+
+/** Adds the groups `src` has and `dst` lacks to `dst` (values and easing). Groups both have keep `dst`'s. */
+function mergeInto(dst: Keyframe, src: Keyframe) {
+  const have = keyProps(dst);
+  const extra = keyProps(src).filter((p) => !have.includes(p));
+  if (!extra.length) return;
+  for (const p of extra) {
+    copyProp(dst, src, p);
+    const e = keyEasing(src, p);
+    if (e !== dst.easing) dst.eases = { ...dst.eases, [p]: e };
+  }
+  setProps(dst, [...have, ...extra]);
+}
+
+/** Sets one group's values at a frame, adding it to the key there or creating a key for it. */
+function putProp(o: Draft<SceneObject>, frame: number, p: AnimProp, values: Transform, easing: Easing, fill: Transform) {
+  const k = o.keyframes.find((kf) => kf.frame === frame);
+  if (k) {
+    copyProp(k, values, p);
+    if (!keyHas(k, p)) setProps(k, [...keyProps(k), p]);
+    return;
+  }
+  const base = pickTransform(fill);
+  copyProp(base, values, p);
+  o.keyframes.push(makeKey(frame, base, easing, [p]));
 }
 
 const EPS = 1e-6;
@@ -50,9 +93,10 @@ function edit<S extends Scene>(scene: S, fn: (d: Draft<Scene>) => void): S {
 
 /**
  * Applies a transform change made at `frame`.
- * - Auto-key ON: the change is recorded as a keyframe at this frame. If the
- *   object had no keyframes yet, its old pose is keyed at its first frame, so
- *   "place on the left at 0s, drag to the right at 3s" animates between them.
+ * - Auto-key ON: only the property groups that changed are keyed at this frame
+ *   (moving keys position, rotating keys rotation...). If a group had no keys
+ *   yet, its old value is keyed at the object's first frame, so "place on the
+ *   left at 0s, drag to the right at 3s" animates between them.
  * - Auto-key OFF: the change shifts the whole animation (every keyframe), which
  *   is handy for small adjustments without re-keying.
  */
@@ -72,25 +116,29 @@ export function applyTransformEdit<S extends Scene>(
   for (const k of keys) next[k] = k === 'opacity' ? clamp(patch[k] as number, 0, 1) : (patch[k] as number);
   if (keys.every((k) => Math.abs(next[k] - current[k]) < EPS)) return scene;
 
+  const props = ANIM_PROPS.filter((p) => keys.some((k) => propOfField(k) === p));
+  const start = found.obj.inFrame ?? 0;
+  const startPose = transformAt(found.obj, start);
+
   return edit(scene, (d) => {
     const o = findDraft(d, objectId)!.obj;
-    if (o.keyframes.length === 0) {
-      const start = o.inFrame ?? 0;
-      if (!autoKey || frame === start) {
-        o.transform = next;
-        return;
-      }
-      o.keyframes = [makeKey(start, current, easing), makeKey(frame, next, easing)];
-      sortKeys(o);
+    if (o.keyframes.length === 0 && !autoKey) {
+      o.transform = next;
       return;
     }
     if (autoKey) {
-      const k = o.keyframes.find((kf) => kf.frame === frame);
-      if (k) Object.assign(k, pickTransform(next));
-      else {
-        o.keyframes.push(makeKey(frame, next, easing));
-        sortKeys(o);
+      for (const p of props) {
+        if (!o.keyframes.some((k) => keyHas(k, p))) {
+          if (frame === start) {
+            copyProp(o.transform, next, p);
+            continue;
+          }
+          // The value never changed until now, so it was `current` at the start too.
+          putProp(o, start, p, current, easing, startPose);
+        }
+        putProp(o, frame, p, next, easing, current);
       }
+      sortKeys(o);
       return;
     }
     const shiftAll = (t: Draft<Transform>) => {
@@ -109,60 +157,119 @@ export function applyTransformEdit<S extends Scene>(
   });
 }
 
-export function addKeyframe<S extends Scene>(scene: S, objectId: string, frame: number, easing: Easing = 'easeInOut'): S {
+/**
+ * Keys the current pose at `frame`. With `props`, only those groups are keyed;
+ * without, all of them. A key already at that frame gains the missing groups.
+ */
+export function addKeyframe<S extends Scene>(
+  scene: S,
+  objectId: string,
+  frame: number,
+  easing: Easing = 'easeInOut',
+  props: readonly AnimProp[] = ANIM_PROPS,
+): S {
   const found = findObject(scene, objectId);
-  if (!found || found.obj.keyframes.some((k) => k.frame === frame)) return scene;
+  if (!found) return scene;
+  const here = keyframeAt(found.obj, frame);
+  const missing = here ? props.filter((p) => !keyHas(here, p)) : [...props];
+  if (!missing.length) return scene;
   const t = transformAt(found.obj, frame);
   return edit(scene, (d) => {
     const o = findDraft(d, objectId)!.obj;
-    o.keyframes.push(makeKey(frame, t, easing));
+    const k = o.keyframes.find((kf) => kf.frame === frame);
+    if (k) {
+      for (const p of missing) copyProp(k, t, p);
+      setProps(k, [...keyProps(k), ...missing]);
+      return;
+    }
+    o.keyframes.push(makeKey(frame, t, easing, missing));
     sortKeys(o);
   });
 }
 
-export function removeKeyframe<S extends Scene>(scene: S, objectId: string, keyId: string): S {
+/**
+ * Removes a key, or with `prop` only that group from it (the key goes when it
+ * holds nothing else). A group losing its last key keeps that key's value.
+ */
+export function removeKeyframe<S extends Scene>(scene: S, objectId: string, keyId: string, prop?: AnimProp): S {
   return edit(scene, (d) => {
-    const f = findDraft(d, objectId);
-    if (!f) return;
-    const o = f.obj;
-    const k = o.keyframes.find((kf) => kf.id === keyId);
-    if (!k) return;
-    if (o.keyframes.length === 1) o.transform = pickTransform(k);
-    o.keyframes = o.keyframes.filter((kf) => kf.id !== keyId);
+    const o = findDraft(d, objectId)?.obj;
+    const k = o?.keyframes.find((kf) => kf.id === keyId);
+    if (!o || !k || (prop && !keyHas(k, prop))) return;
+    const removing = prop ? [prop] : keyProps(k);
+    for (const p of removing) if (!o.keyframes.some((kf) => kf.id !== keyId && keyHas(kf, p))) copyProp(o.transform, k, p);
+    const left = keyProps(k).filter((p) => !removing.includes(p));
+    if (left.length) setProps(k, left);
+    else o.keyframes = o.keyframes.filter((kf) => kf.id !== keyId);
   });
 }
 
-export function moveKeyframe<S extends Scene>(scene: S, objectId: string, keyId: string, toFrame: number): S {
+/**
+ * Moves a key to another frame. With `prop`, only that group moves: it is split
+ * off into the key at the target frame (or a new key with id `newId`).
+ * Landing on another key merges the two; the moving values win.
+ */
+export function moveKeyframe<S extends Scene>(scene: S, objectId: string, keyId: string, toFrame: number, prop?: AnimProp, newId?: string): S {
   const target = Math.max(0, Math.round(toFrame));
   return edit(scene, (d) => {
-    const f = findDraft(d, objectId);
-    if (!f) return;
-    const o = f.obj;
-    const k = o.keyframes.find((kf) => kf.id === keyId);
-    if (!k || k.frame === target) return;
-    o.keyframes = o.keyframes.filter((kf) => kf.id === keyId || kf.frame !== target);
-    const moved = o.keyframes.find((kf) => kf.id === keyId)!;
-    moved.frame = target;
+    const o = findDraft(d, objectId)?.obj;
+    const k = o?.keyframes.find((kf) => kf.id === keyId);
+    if (!o || !k || k.frame === target || (prop && !keyHas(k, prop))) return;
+    const other = o.keyframes.find((kf) => kf.id !== keyId && kf.frame === target);
+    if (!prop || keyProps(k).length === 1) {
+      if (other) {
+        mergeInto(k, other);
+        o.keyframes = o.keyframes.filter((kf) => kf.id !== other.id);
+      }
+      k.frame = target;
+    } else {
+      const values = pickTransform(k);
+      const e = keyEasing(k, prop);
+      setProps(k, keyProps(k).filter((p) => p !== prop));
+      if (other) {
+        copyProp(other, values, prop);
+        other.eases = { ...other.eases, [prop]: e };
+        setProps(other, [...keyProps(other), prop]);
+      } else o.keyframes.push(makeKey(target, values, e, [prop], newId));
+    }
     sortKeys(o);
   });
 }
 
-export function setKeyframeEasing<S extends Scene>(scene: S, objectId: string, keyId: string, easing: Easing): S {
+/** Sets a key's easing, or with `prop` the easing of that group only. */
+export function setKeyframeEasing<S extends Scene>(scene: S, objectId: string, keyId: string, easing: Easing, prop?: AnimProp): S {
   return edit(scene, (d) => {
     const k = findDraft(d, objectId)?.obj.keyframes.find((kf) => kf.id === keyId);
-    if (k) k.easing = easing;
+    if (!k || (prop && !keyHas(k, prop))) return;
+    if (!prop || keyProps(k).length === 1) {
+      k.easing = easing;
+      delete k.eases;
+      return;
+    }
+    k.eases = { ...k.eases, [prop]: easing };
+    setProps(k, keyProps(k));
   });
 }
 
-/** Clear all keyframes, keeping the pose at `frame`. */
-export function clearKeyframes<S extends Scene>(scene: S, objectId: string, frame: number): S {
+/** Clear all keyframes (or one group's), keeping the pose at `frame`. */
+export function clearKeyframes<S extends Scene>(scene: S, objectId: string, frame: number, prop?: AnimProp): S {
   const found = findObject(scene, objectId);
-  if (!found || found.obj.keyframes.length === 0) return scene;
+  if (!found || !found.obj.keyframes.some((k) => !prop || keyHas(k, prop))) return scene;
   const t = transformAt(found.obj, frame);
   return edit(scene, (d) => {
     const o = findDraft(d, objectId)!.obj;
-    o.transform = t;
-    o.keyframes = [];
+    if (!prop) {
+      o.transform = t;
+      o.keyframes = [];
+      return;
+    }
+    copyProp(o.transform, t, prop);
+    o.keyframes = o.keyframes.filter((k) => {
+      if (!keyHas(k, prop)) return true;
+      const left = keyProps(k).filter((p) => p !== prop);
+      if (left.length) setProps(k, left);
+      return left.length > 0;
+    });
   });
 }
 
@@ -337,9 +444,13 @@ export function setFps<S extends Scene>(scene: S, fps: number): S {
     for (const l of d.layers)
       for (const o of l.objects) {
         o.keyframes.forEach((k) => (k.frame = f(k.frame)));
-        // Two keys can land on one frame after rounding; keep the later one.
+        // Two keys can land on one frame after rounding; merge them, the later one winning.
         const seen = new Map<number, Draft<Keyframe>>();
-        o.keyframes.forEach((k) => seen.set(k.frame, k));
+        o.keyframes.forEach((k) => {
+          const earlier = seen.get(k.frame);
+          if (earlier) mergeInto(k, earlier);
+          seen.set(k.frame, k);
+        });
         o.keyframes = [...seen.values()].sort((a, b) => a.frame - b.frame);
         if (o.inFrame !== undefined) o.inFrame = f(o.inFrame);
         if (o.outFrame !== undefined) o.outFrame = f(o.outFrame);

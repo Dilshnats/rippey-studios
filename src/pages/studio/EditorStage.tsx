@@ -6,7 +6,7 @@ import { useEditor, useEditorApi, type EditorState } from '@/state/editor';
 import { drawObject, drawScene } from '@/render/renderer';
 import { useImageVersion } from '@/render/imageCache';
 import { corners, hitTest, localToWorld, rotateVec, worldToLocal, type Pt } from '@/model/geometry';
-import { isVisibleAt, transformAt } from '@/model/interpolate';
+import { isVisibleAt, keyHas, transformAt } from '@/model/interpolate';
 import { addObject, applyTransformEdit, finishDrawing, findObject, replaceObject } from '@/model/ops';
 import { newDrawing, newShape } from '@/model/defaults';
 import type { DrawingObject, Scene, SceneObject, ShapeKind, Stroke, Transform } from '@/model/types';
@@ -592,9 +592,10 @@ export default function EditorStage() {
     }
     // Motion path with one dot per frame (shows timing & spacing).
     let path: React.ReactNode = null;
-    if (o.keyframes.length >= 2 && mode === 'project') {
-      const first = o.keyframes[0].frame;
-      const last = o.keyframes[o.keyframes.length - 1].frame;
+    const posKeys = o.keyframes.filter((k) => keyHas(k, 'position'));
+    if (posKeys.length >= 2 && mode === 'project') {
+      const first = posKeys[0].frame;
+      const last = posKeys[posKeys.length - 1].frame;
       const step = last - first > 600 ? Math.ceil((last - first) / 600) : 1;
       const samples: Pt[] = [];
       for (let f = first; f <= last; f += step) samples.push(toScreen(transformAt(o, f)));
@@ -604,7 +605,7 @@ export default function EditorStage() {
           {samples.map((p, i) => (
             <circle key={i} cx={p.x} cy={p.y} r={1.6} fill="rgba(255,255,255,0.55)" />
           ))}
-          {o.keyframes.map((k) => {
+          {posKeys.map((k) => {
             const p = toScreen(k);
             return <rect key={k.id} x={p.x - 4} y={p.y - 4} width={8} height={8} transform={`rotate(45 ${p.x} ${p.y})`} fill={k.frame === frame ? 'var(--key)' : '#0b0b0e'} stroke="var(--key)" strokeWidth={1.5} />;
           })}

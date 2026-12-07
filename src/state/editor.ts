@@ -3,8 +3,9 @@
 // so the same canvas, tools and panels work in the Studio and the Storyboard editor.
 import { createContext, useContext } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
-import type { Easing, Scene } from '@/model/types';
+import type { AnimProp, Easing, Scene } from '@/model/types';
 import { findObject } from '@/model/ops';
+import { keyHas } from '@/model/interpolate';
 
 export type Tool = 'select' | 'hand' | 'pencil' | 'brush' | 'eraser' | 'rect' | 'ellipse' | 'triangle' | 'line';
 export type DrawTool = 'pencil' | 'brush' | 'eraser';
@@ -37,7 +38,8 @@ export interface EditorState<S extends Scene = Scene> {
   range: FrameRange | null;
 
   selectedId: string | null;
-  selectedKey: { objectId: string; keyId: string } | null;
+  /** A selected key; with `prop`, one property group of it (from the timeline's property rows). */
+  selectedKey: { objectId: string; keyId: string; prop?: AnimProp } | null;
   activeLayerId: string;
 
   tool: Tool;
@@ -95,7 +97,8 @@ export function createEditorStore<S extends Scene>(initial: S, opts: EditorOptio
       }
       if (s.selectedKey) {
         const f = findObject(s.scene, s.selectedKey.objectId);
-        if (!f || !f.obj.keyframes.some((k) => k.id === s.selectedKey!.keyId)) patch.selectedKey = null;
+        const { keyId, prop } = s.selectedKey;
+        if (!f || !f.obj.keyframes.some((k) => k.id === keyId && (!prop || keyHas(k, prop)))) patch.selectedKey = null;
       }
       if (!s.scene.layers.some((l) => l.id === s.activeLayerId))
         patch.activeLayerId = s.scene.layers[s.scene.layers.length - 1]?.id ?? '';

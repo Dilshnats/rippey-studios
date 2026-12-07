@@ -1,5 +1,5 @@
-import type { Easing, Keyframe, SceneObject, Scene, Transform } from './types';
-import { TRANSFORM_KEYS } from './types';
+import type { AnimProp, Easing, Keyframe, SceneObject, Scene, Transform, TransformKey } from './types';
+import { ANIM_PROPS, PROP_FIELDS } from './types';
 
 /** Maps linear progress t (0..1) through an easing curve. */
 export function ease(e: Easing, t: number): number {
@@ -26,30 +26,60 @@ export function pickTransform(t: Transform): Transform {
   return { x: t.x, y: t.y, rotation: t.rotation, scaleX: t.scaleX, scaleY: t.scaleY, opacity: t.opacity };
 }
 
+/** Does this key set the given property group? Keys without `props` set all of them. */
+export function keyHas(k: Pick<Keyframe, 'props'>, p: AnimProp): boolean {
+  return !k.props || k.props.includes(p);
+}
+
+export function keyProps(k: Pick<Keyframe, 'props'>): AnimProp[] {
+  return k.props ? ANIM_PROPS.filter((p) => k.props!.includes(p)) : [...ANIM_PROPS];
+}
+
+/** The easing this key uses for one property group. */
+export function keyEasing(k: Pick<Keyframe, 'easing' | 'eases'>, p: AnimProp): Easing {
+  return k.eases?.[p] ?? k.easing;
+}
+
+export function propOfField(f: TransformKey): AnimProp {
+  return f === 'x' || f === 'y' ? 'position' : f === 'scaleX' || f === 'scaleY' ? 'scale' : f === 'rotation' ? 'rotation' : 'opacity';
+}
+
+/** Does any key of the object set this property group? */
+export function isAnimated(obj: Pick<SceneObject, 'keyframes'>, p: AnimProp): boolean {
+  return obj.keyframes.some((k) => keyHas(k, p));
+}
+
 /**
- * The object's transform at a frame. Between two keyframes every property is
- * interpolated with the easing of the earlier keyframe; before the first and
- * after the last keyframe the values hold.
+ * The object's transform at a frame. Each property group (position, rotation,
+ * scale, opacity) follows only the keys that set it: between two of them it is
+ * interpolated with the easing of the earlier key; before the first and after
+ * the last it holds. Groups with no keys use `obj.transform`.
  */
 export function transformAt(obj: Pick<SceneObject, 'transform' | 'keyframes'>, frame: number): Transform {
+  const out = pickTransform(obj.transform);
   const kfs = obj.keyframes;
-  if (kfs.length === 0) return pickTransform(obj.transform);
-  if (frame <= kfs[0].frame) return pickTransform(kfs[0]);
-  const last = kfs[kfs.length - 1];
-  if (frame >= last.frame) return pickTransform(last);
-  // Binary search for the segment [a, b) containing frame.
-  let lo = 0;
-  let hi = kfs.length - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (kfs[mid].frame <= frame) lo = mid;
-    else hi = mid;
+  if (kfs.length === 0) return out;
+  for (const p of ANIM_PROPS) {
+    let a: Keyframe | undefined;
+    let b: Keyframe | undefined;
+    for (const k of kfs) {
+      if (!keyHas(k, p)) continue;
+      if (k.frame <= frame) a = k;
+      else {
+        b = k;
+        break;
+      }
+    }
+    const fields = PROP_FIELDS[p];
+    if (!a && !b) continue;
+    if (!a || !b) {
+      const src = (a ?? b)!;
+      for (const f of fields) out[f] = src[f];
+      continue;
+    }
+    const t = ease(keyEasing(a, p), (frame - a.frame) / (b.frame - a.frame));
+    for (const f of fields) out[f] = lerp(a[f], b[f], t);
   }
-  const a = kfs[lo];
-  const b = kfs[hi];
-  const t = ease(a.easing, (frame - a.frame) / (b.frame - a.frame));
-  const out = {} as Transform;
-  for (const k of TRANSFORM_KEYS) out[k] = lerp(a[k], b[k], t);
   return out;
 }
 

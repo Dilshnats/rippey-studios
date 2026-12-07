@@ -19,8 +19,8 @@ Requires Node 20+. MP4 export needs a browser with WebCodecs (Chrome or Edge).
 | Area | Working |
 | --- | --- |
 | **Projects** | New project with size presets, custom size, frame rate, length · rename · duplicate · delete · custom or automatic thumbnails · search and sort · recent row · per-project backup |
-| **Animation Studio** | Canvas with pan/zoom · select, move, resize, rotate · opacity · layers (add, rename, reorder, hide, lock, delete) · import images · keyframes (add, move, delete, easing per segment) · auto-key · timeline scrubbing, ranges, markers · object in/out trimming · onion skin · play/pause/loop · undo/redo · versions (save/restore) |
-| **Interpolation** | Position, rotation, scale and opacity between keyframes with linear, ease-in, ease-out, ease-in-out or hold. Auto-key on: place an object at 0 s, move it at 3 s, it animates. Auto-key off: edits shift the whole animation |
+| **Animation Studio** | Canvas with pan/zoom · select, move, resize, rotate · opacity · layers (add, rename, reorder, hide, lock, delete) · import images · keyframes (add, move, delete, easing per segment) · separate keys per property (Position / Rotation / Size / Opacity rows under each object on the timeline, each with its own timing and easing) · auto-key · timeline scrubbing, ranges, markers · object in/out trimming · onion skin · play/pause/loop · undo/redo · versions (save/restore) |
+| **Interpolation** | Position, rotation, scale and opacity between keyframes with linear, ease-in, ease-out, ease-in-out or hold. Each property follows only its own keys, so a spin can start or end at a different moment than a slide. Auto-key on keys only what you changed: place an object at 0 s, move it at 3 s, it animates. Auto-key off: edits shift the whole animation |
 | **Drawing** | Pencil, pressure-sensitive brush (pen tablets), eraser, eyedropper, brush size, rectangle, ellipse, triangle, line · vector strokes on drawing objects · paper-sketch import (cleans white paper to transparent) |
 | **Characters** | Profile with cover, description, tags · permanent design rules (e.g. Oobie: three legs, googly eyes, no mouth) · front/side/back turnaround · palette · reference, expression, pose, style and animation-reference galleries · place in any project · copy rules as AI text |
 | **Asset Library** | Upload or drag-drop · categories (characters, backgrounds, props, objects, textures, sound effects, music, images, clips) · folders · tags · search · thumbnails · add images to a project |
@@ -50,6 +50,7 @@ src/
 
 - Scene edits are pure functions that return new scenes, so undo/redo is a list of snapshots that share unchanged parts.
 - Objects keep a base transform plus sorted keyframes; the renderer asks `transformAt(object, frame)` for every draw.
+- A keyframe's optional `props` lists the property groups it sets (none = all, which is how older projects load) and `eases` can override its easing per group.
 - Storyboard panels use the same editor and store as the studio, one store per panel.
 
 ## Keyboard

@@ -288,6 +288,42 @@
 .key-btn.on svg {
   fill: var(--key);
 }
+.key-btn.part {
+  color: var(--key);
+  border-color: rgba(251, 191, 36, 0.35);
+  border-style: dashed;
+}
+.prop-keys {
+  gap: 4px;
+}
+.pkey {
+  flex: 1;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-2);
+  background: var(--bg-0);
+  color: var(--text-2);
+  padding: 0;
+}
+.pkey:hover {
+  color: var(--text-0);
+}
+.pkey.anim {
+  color: var(--key);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+.pkey.on {
+  color: var(--key);
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(251, 191, 36, 0.1);
+}
+.pkey.on svg:last-child {
+  fill: var(--key);
+}
 
 /* layers */
 .layers-head {
@@ -520,6 +556,16 @@
 .tl-row.layer {
   background: rgba(255, 255, 255, 0.025);
 }
+.tl-row.prop {
+  height: 22px;
+  background: rgba(0, 0, 0, 0.14);
+}
+.tl-row.prop .tl-key {
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  transform: translateX(-5px) rotate(45deg);
+}
 .tl-name {
   height: 26px;
   display: flex;
@@ -540,7 +586,36 @@
   font-size: 11.5px;
 }
 .tl-name.obj {
-  padding-left: 22px;
+  padding-left: 12px;
+  gap: 4px;
+}
+.tl-name .tw {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--text-2);
+}
+.tl-name .tw:hover {
+  background: var(--bg-3);
+  color: var(--text-0);
+}
+.tl-name.prop {
+  height: 22px;
+  padding-left: 34px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.tl-name.prop svg {
+  flex: none;
+}
+.tl-name.prop.anim {
+  color: var(--text-1);
+}
+.tl-name.prop.anim svg {
+  color: var(--key);
 }
 .tl-name.sel {
   color: var(--accent);
@@ -598,6 +673,10 @@
 }
 .tl-key.hold {
   border-radius: 0;
+}
+/* A key that sets only some properties. */
+.tl-key.part:not(.sel) {
+  border-style: dashed;
 }
 .tl-key.layer-key {
   width: 8px;

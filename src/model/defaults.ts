@@ -1,5 +1,6 @@
 import { uid } from '@/lib/id';
 import type {
+  AnimProp,
   DrawingObject,
   ImageObject,
   Layer,
@@ -184,6 +185,14 @@ export const EASING_LABELS: Record<string, string> = {
   easeOut: 'Ease out',
   easeInOut: 'Ease in-out',
   hold: 'Hold',
+};
+
+/** Names shown for each keyable property group. Scale is called "Size" in the interface. */
+export const PROP_LABELS: Record<AnimProp, string> = {
+  position: 'Position',
+  rotation: 'Rotation',
+  scale: 'Size',
+  opacity: 'Opacity',
 };
 
 export const CATEGORY_LABELS: Record<string, string> = {
