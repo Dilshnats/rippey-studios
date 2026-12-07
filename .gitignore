@@ -1,0 +1,21 @@
+# dependencies and builds
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets: never commit keys or credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log

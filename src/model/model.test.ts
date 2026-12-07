@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import { ease, isVisibleAt, transformAt } from './interpolate';
+import {
+  addKeyframe,
+  applyTransformEdit,
+  clearKeyframes,
+  duplicateObject,
+  findObject,
+  moveKeyframe,
+  removeKeyframe,
+  removeLayer,
+  setFps,
+  setObjectRange,
+} from './ops';
+import { newDrawing, newProject, newShape, newPanel, newImageObject } from './defaults';
+import { normalizeDrawing } from './strokes';
+import { localToWorld } from './geometry';
+import { newStoryboard, storyboardToProject, totalSeconds } from './storyboard';
+import { applyGeneratedFrames } from '@/ai/context';
+import { addObject } from './ops';
+import type { DrawingObject, ProjectDoc } from './types';
+
+function sceneWithBox() {
+  const p = newProject({ name: 'T', width: 1000, height: 500, fps: 24, seconds: 4 });
+  const box = newShape('rect', 100, 250, 80, 80, '#f00', '#000');
+  const layerId = p.layers[1].id;
+  return { scene: addObject(p, layerId, box), id: box.id };
+}
+
+const obj = (s: ProjectDoc, id: string) => findObject(s, id)!.obj;
+
+describe('easing', () => {
+  it('starts at 0 and ends at 1 for every curve except hold', () => {
+    for (const e of ['linear', 'easeIn', 'easeOut', 'easeInOut'] as const) {
+      expect(ease(e, 0)).toBeCloseTo(0);
+      expect(ease(e, 1)).toBeCloseTo(1);
+    }
+    expect(ease('hold', 0.99)).toBe(0);
+  });
+});
+
+describe('keyframe interpolation', () => {
+  it('auto-key: left at 0s, right at 3s animates in between', () => {
+    let { scene, id } = sceneWithBox();
+    // Move to the right at 3s (frame 72) with auto-key on, linear easing.
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    const o = obj(scene, id);
+    expect(o.keyframes.map((k) => k.frame)).toEqual([0, 72]);
+    expect(transformAt(o, 0).x).toBe(100);
+    expect(transformAt(o, 36).x).toBeCloseTo(500);
+    expect(transformAt(o, 72).x).toBe(900);
+    // Holds after the last key and before the first.
+    expect(transformAt(o, 90).x).toBe(900);
+  });
+
+  it('interpolates rotation, scale and opacity too', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { rotation: 90, scaleX: 3, opacity: 0 }, 10, true, 'linear');
+    const t = transformAt(obj(scene, id), 5);
+    expect(t.rotation).toBeCloseTo(45);
+    expect(t.scaleX).toBeCloseTo(2);
+    expect(t.opacity).toBeCloseTo(0.5);
+  });
+
+  it('auto-key off shifts the whole animation instead of keying', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    scene = applyTransformEdit(scene, id, { x: 520 }, 36, false); // was 500 at frame 36
+    const o = obj(scene, id);
+    expect(o.keyframes).toHaveLength(2);
+    expect(transformAt(o, 0).x).toBeCloseTo(120);
+    expect(transformAt(o, 72).x).toBeCloseTo(920);
+  });
+
+  it('auto-key off on a still object just moves it', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 300 }, 40, false);
+    expect(obj(scene, id).keyframes).toHaveLength(0);
+    expect(obj(scene, id).transform.x).toBe(300);
+  });
+
+  it('editing at an existing key updates it in place', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true);
+    scene = applyTransformEdit(scene, id, { y: 10 }, 72, true);
+    const o = obj(scene, id);
+    expect(o.keyframes).toHaveLength(2);
+    expect(o.keyframes[1]).toMatchObject({ frame: 72, x: 900, y: 10 });
+  });
+
+  it('moves, replaces and removes keyframes', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true);
+    scene = addKeyframe(scene, id, 30);
+    const k72 = obj(scene, id).keyframes.find((k) => k.frame === 72)!;
+    // Moving onto frame 30 replaces the key that was there.
+    scene = moveKeyframe(scene, id, k72.id, 30);
+    expect(obj(scene, id).keyframes.map((k) => k.frame)).toEqual([0, 30]);
+    expect(transformAt(obj(scene, id), 30).x).toBe(900);
+    const [first, second] = obj(scene, id).keyframes;
+    scene = removeKeyframe(scene, id, first.id);
+    scene = removeKeyframe(scene, id, second.id);
+    // Removing the last key keeps its pose.
+    expect(obj(scene, id).keyframes).toHaveLength(0);
+    expect(obj(scene, id).transform.x).toBe(900);
+  });
+
+  it('clearKeyframes keeps the pose at the playhead', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true, 'linear');
+    scene = clearKeyframes(scene, id, 36);
+    expect(obj(scene, id).keyframes).toHaveLength(0);
+    expect(obj(scene, id).transform.x).toBeCloseTo(500);
+  });
+
+  it('changing fps keeps keys at the same time in seconds', () => {
+    let { scene, id } = sceneWithBox();
+    scene = applyTransformEdit(scene, id, { x: 900 }, 72, true);
+    scene = setObjectRange(scene, id, 12, 84);
+    scene = setFps(scene, 12);
+    expect(scene.durationFrames).toBe(48);
+    expect(obj(scene, id).keyframes.map((k) => k.frame)).toEqual([0, 36]);
+    expect(obj(scene, id).inFrame).toBe(6);
+    expect(obj(scene, id).outFrame).toBe(42);
+  });
+
+  it('respects visible ranges', () => {
+    expect(isVisibleAt({ inFrame: 5, outFrame: 10 }, 4)).toBe(false);
+    expect(isVisibleAt({ inFrame: 5, outFrame: 10 }, 10)).toBe(true);
+    expect(isVisibleAt({}, 999)).toBe(true);
+  });
+
+  it('immutability: edits never change the previous scene (cheap undo)', () => {
+    const { scene, id } = sceneWithBox();
+    const before = JSON.stringify(scene);
+    applyTransformEdit(scene, id, { x: 900 }, 72, true);
+    duplicateObject(scene, id);
+    removeLayer(scene, scene.layers[0].id);
+    expect(JSON.stringify(scene)).toBe(before);
+  });
+});
+
+describe('drawings', () => {
+  it('normalizing a drawing keeps the ink in the same place on screen', () => {
+    const d: DrawingObject = {
+      ...newDrawing(1000, 500),
+      strokes: [{ id: 's', tool: 'pencil', color: '#000', size: 4, points: [200, 100, 0.5, 300, 180, 0.5] }],
+    };
+    d.transform = { ...d.transform, rotation: 30, scaleX: 1.5, scaleY: 0.5 };
+    d.keyframes = [{ id: 'k', frame: 10, easing: 'linear', ...d.transform, x: 700, rotation: -20 }];
+    const n = normalizeDrawing(d);
+    expect(n.width).toBeLessThan(d.width);
+    const before = localToWorld(d.transform, d.width, d.height, 300, 180);
+    const after = localToWorld(n.transform, n.width, n.height, n.strokes[0].points[3], n.strokes[0].points[4]);
+    expect(after.x).toBeCloseTo(before.x, 6);
+    expect(after.y).toBeCloseTo(before.y, 6);
+    const kb = localToWorld(d.keyframes[0], d.width, d.height, 200, 100);
+    const ka = localToWorld(n.keyframes[0], n.width, n.height, n.strokes[0].points[0], n.strokes[0].points[1]);
+    expect(ka.x).toBeCloseTo(kb.x, 6);
+    expect(ka.y).toBeCloseTo(kb.y, 6);
+  });
+});
+
+describe('storyboards', () => {
+  it('turns panels into timed layers with markers', () => {
+    const sb = newStoryboard('Intro', 1920, 1080);
+    const a = newPanel(1920, 1080);
+    a.duration = 2;
+    a.dialogue = 'Hi!';
+    a.scene = addObject(a.scene, a.scene.layers[1].id, newShape('ellipse', 500, 500, 100, 100, '#0f0', '#000'));
+    const b = newPanel(1920, 1080);
+    b.duration = 1.5;
+    b.scene = addObject(b.scene, b.scene.layers[1].id, newShape('rect', 900, 500, 100, 100, '#00f', '#000'));
+    sb.panels = [a, b];
+    expect(totalSeconds(sb)).toBe(3.5);
+    const p = storyboardToProject(sb, 24);
+    expect(p.durationFrames).toBe(84);
+    expect(p.layers).toHaveLength(2);
+    expect(p.markers.map((m) => m.frame)).toEqual([0, 48]);
+    const [o1] = p.layers[0].objects;
+    const [o2] = p.layers[1].objects;
+    expect([o1.inFrame, o1.outFrame]).toEqual([0, 47]);
+    expect([o2.inFrame, o2.outFrame]).toEqual([48, 83]);
+    expect(p.storyboardId).toBe(sb.id);
+  });
+});
+
+describe('AI results', () => {
+  it('land on a new layer, one image per frame, leaving existing work alone', () => {
+    const { scene } = sceneWithBox();
+    const layersBefore = scene.layers.length;
+    const doc = applyGeneratedFrames(
+      scene,
+      { label: 'In-betweens', frames: [{ frame: 3, image: new Blob() }, { frame: 4, image: new Blob() }] },
+      ['as_a', 'as_b'],
+    );
+    expect(doc.layers).toHaveLength(layersBefore + 1);
+    const ai = doc.layers.find((l) => l.name === 'AI · In-betweens')!;
+    expect(ai.objects.map((o) => [o.inFrame, o.outFrame])).toEqual([
+      [3, 3],
+      [4, 4],
+    ]);
+    expect(doc.layers.filter((l) => l !== ai)).toEqual(scene.layers);
+  });
+
+  it('image objects keep their asset id', () => {
+    expect(newImageObject('as_x', 'x', 10, 10, 5, 5).assetId).toBe('as_x');
+  });
+});
