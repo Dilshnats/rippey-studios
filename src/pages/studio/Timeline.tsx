@@ -2,6 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  Music,
+  Plus,
+  Video,
+  Volume2,
+  VolumeX,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -19,13 +24,20 @@ import {
   Trash,
 } from 'lucide-react';
 import { useEditor, useEditorApi } from '@/state/editor';
-import { IconButton } from '@/components/ui/kit';
-import { askText, openMenu } from '@/components/ui/overlays';
+import { IconButton, pickFiles } from '@/components/ui/kit';
+import { askText, openMenu, toast } from '@/components/ui/overlays';
+import { addAsset } from '@/storage/repo';
+import { decodeAudio, peaks } from '@/render/audio';
+import type { AudioClip } from '@/model/types';
 import { timecode } from '@/lib/time';
 import { keyEasing, keyHas, keyProps, nextKeyframeFrame, prevKeyframeFrame } from '@/model/interpolate';
 import {
+  addAudioClip,
   addKeyframe,
   addMarker,
+  findCamera,
+  removeAudioClip,
+  updateAudioClip,
   findObject,
   moveKeyframe,
   removeKeyframe,
@@ -36,7 +48,7 @@ import {
 } from '@/model/ops';
 import { EASING_LABELS, PROP_LABELS } from '@/model/defaults';
 import { ANIM_PROPS, type AnimProp, type Easing } from '@/model/types';
-import { uid } from '@/lib/id';
+import { uid, round } from '@/lib/id';
 import { PROP_ICONS } from './propIcons';
 
 const PAD = 12;
@@ -57,6 +69,7 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
   const loop = useEditor((s) => s.loop);
   const autoKey = useEditor((s) => s.autoKey);
   const onion = useEditor((s) => s.onion);
+  const cameraView = useEditor((s) => s.cameraView);
   const range = useEditor((s) => s.range);
   const selectedId = useEditor((s) => s.selectedId);
   const selectedKey = useEditor((s) => s.selectedKey);
@@ -214,6 +227,36 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
     ]);
   };
 
+  const addSound = async () => {
+    const [file] = await pickFiles('audio/*', false);
+    if (!file) return;
+    try {
+      const asset = await addAsset(file, file.name, { category: 'music' });
+      const duration = asset.duration ?? (await decodeAudio(asset.id)).duration;
+      const clip: AudioClip = { id: uid('au'), assetId: asset.id, name: asset.name, startFrame: frame, offset: 0, duration, volume: 1 };
+      api.getState().apply((s) => addAudioClip(s, clip));
+    } catch {
+      toast('That sound could not be read', 'error');
+    }
+  };
+
+  const clipMenu = (e: React.MouseEvent, c: AudioClip) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const upd = (patch: Partial<AudioClip>) => api.getState().apply((s) => updateAudioClip(s, c.id, patch));
+    openMenu({ x: e.clientX, y: e.clientY }, [
+      { label: c.muted ? 'Unmute' : 'Mute', icon: c.muted ? <Volume2 size={14} /> : <VolumeX size={14} />, onClick: () => upd({ muted: !c.muted }) },
+      ...[1, 0.75, 0.5, 0.25].map((v) => ({
+        label: `Volume ${v * 100}%`,
+        icon: Math.abs(c.volume - v) < 0.01 ? <Check size={14} /> : <span style={{ width: 14 }} />,
+        onClick: () => upd({ volume: v }),
+      })),
+      { label: 'Start at playhead', icon: <span style={{ width: 14 }} />, onClick: () => upd({ startFrame: frame }) },
+      { divider: true, label: '' },
+      { label: 'Remove sound', icon: <Trash size={14} />, danger: true, onClick: () => api.getState().apply((s) => removeAudioClip(s, c.id)) },
+    ]);
+  };
+
   /** Select the `prop` key at `f` (after a property key was dragged it may have a new id). */
   const selectPropKeyAt = (objectId: string, f: number, prop: AnimProp) => {
     const k = findObject(api.getState().scene, objectId)?.obj.keyframes.find((kf) => kf.frame === f && keyHas(kf, prop));
@@ -278,6 +321,14 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
           onClick={() => set({ autoKey: !autoKey })}
         />
         <IconButton icon={Ghost} size="sm" tip="Onion skin (see nearby frames)" active={onion} onClick={() => set({ onion: !onion })} />
+        <IconButton
+          icon={Video}
+          size="sm"
+          tip={findCamera(scene) ? 'Look through the camera while paused (playback always does)' : 'No camera yet (add one in Layers)'}
+          disabled={!findCamera(scene)}
+          active={cameraView && !!findCamera(scene)}
+          onClick={() => set({ cameraView: !cameraView })}
+        />
         {range && (
           <span className="chip on num" data-tip="Selected range (Shift+drag on the ruler). Playback and exports use it.">
             {range.start}–{range.end}
@@ -352,6 +403,13 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
                 </div>
               );
             })}
+            <div className="tl-name sound" data-tip="Music and sound effects">
+              <Music size={12} />
+              <span className="grow">Sound</span>
+              <span className="tw" data-tip="Add a sound at the playhead" onClick={addSound}>
+                <Plus size={12} />
+              </span>
+            </div>
           </div>
         </div>
         <div
@@ -523,6 +581,26 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
                 </div>
               );
             })}
+            <div className="tl-row sound" onPointerDown={(e) => e.button === 0 && api.getState().setFrame(frameAt(e.clientX))}>
+              {(scene.audio ?? []).map((c) => (
+                <div
+                  key={c.id}
+                  className={`tl-clip ${c.muted ? 'muted' : ''}`}
+                  style={{ left: x(c.startFrame), width: Math.max(6, c.duration * scene.fps * ppf) }}
+                  data-tip={`${c.name} · ${round(c.duration, 1)}s · drag to move · right-click for volume`}
+                  onContextMenu={(e) => clipMenu(e, c)}
+                  onPointerDown={(e) => {
+                    const start = c.startFrame;
+                    dragFrames(e, (df) => api.getState().preview((base) => updateAudioClip(base, c.id, { startFrame: start + df })));
+                  }}
+                >
+                  <Wave clip={c} />
+                  <span className="nm">
+                    {c.muted ? <VolumeX size={11} /> : <Volume2 size={11} />} {c.name}
+                  </span>
+                </div>
+              ))}
+            </div>
             {range && <div className="tl-range" style={{ left: x(range.start), width: Math.max(1, x(range.end) - x(range.start)) }} />}
             <div className="tl-end" style={{ left: x(total - 1), width: 40 + PAD + ppf }} />
             <div className="tl-playhead" style={{ left: x(frame) }} />
@@ -531,4 +609,34 @@ export default function Timeline({ onResizeStart }: { onResizeStart: (e: React.P
       </div>
     </div>
   );
+}
+
+/** Waveform of a clip, drawn once per size. */
+function Wave({ clip }: { clip: AudioClip }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let live = true;
+    decodeAudio(clip.assetId)
+      .then((buf) => {
+        const c = ref.current;
+        if (!live || !c) return;
+        const w = Math.min(4000, Math.max(8, Math.round(c.clientWidth)));
+        const h = Math.max(8, c.clientHeight);
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d')!;
+        const pk = peaks(buf, clip.offset, clip.duration, w);
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.55)';
+        for (let i = 0; i < w; i++) {
+          const lo = pk[i * 2];
+          const hi = pk[i * 2 + 1];
+          ctx.fillRect(i, h / 2 - hi * (h / 2), 1, Math.max(1, (hi - lo) * (h / 2)));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [clip.assetId, clip.offset, clip.duration]);
+  return <canvas ref={ref} className="wave" />;
 }

@@ -1,6 +1,7 @@
 import { uid } from '@/lib/id';
 import type {
   AnimProp,
+  CameraObject,
   DrawingObject,
   ImageObject,
   Layer,
@@ -121,6 +122,19 @@ export function newImageObject(assetId: string, name: string, w: number, h: numb
     width: w,
     height: h,
     transform: { ...identityTransform(x, y), scaleX: scale, scaleY: scale },
+    keyframes: [],
+  };
+}
+
+/** A camera framing the whole scene (no zoom). */
+export function newCamera(sceneW: number, sceneH: number): CameraObject {
+  return {
+    id: uid('ob'),
+    type: 'camera',
+    name: 'Camera',
+    width: sceneW,
+    height: sceneH,
+    transform: identityTransform(sceneW / 2, sceneH / 2),
     keyframes: [],
   };
 }

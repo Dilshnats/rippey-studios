@@ -7,7 +7,7 @@ import { drawObject, drawScene } from '@/render/renderer';
 import { useImageVersion } from '@/render/imageCache';
 import { corners, hitTest, localToWorld, rotateVec, worldToLocal, type Pt } from '@/model/geometry';
 import { isVisibleAt, keyHas, transformAt } from '@/model/interpolate';
-import { addObject, applyTransformEdit, finishDrawing, findObject, replaceObject } from '@/model/ops';
+import { addObject, applyTransformEdit, finishDrawing, findCamera, findObject, replaceObject } from '@/model/ops';
 import { newDrawing, newShape } from '@/model/defaults';
 import type { DrawingObject, Scene, SceneObject, ShapeKind, Stroke, Transform } from '@/model/types';
 import { uid } from '@/lib/id';
@@ -68,6 +68,7 @@ export default function EditorStage() {
   const selectedId = useEditor((s) => s.selectedId);
   const tool = useEditor((s) => s.tool);
   const playing = useEditor((s) => s.playing);
+  const cameraView = useEditor((s) => s.cameraView);
   const autoKey = useEditor((s) => s.autoKey);
   const mode = useEditor((s) => s.mode);
   const imgVersion = useImageVersion();
@@ -138,10 +139,12 @@ export default function EditorStage() {
     ctx.setTransform(dpr * v.zoom, 0, 0, dpr * v.zoom, dpr * v.panX, dpr * v.panY);
     const live = liveRef.current;
     const skipIds = live?.skipId ? new Set([live.skipId]) : undefined;
+    // Playback (and camera view) look through the camera; editing happens in scene space.
+    const camera = st.playing || st.cameraView;
     // Pasteboard: content outside the frame, faded.
     ctx.save();
     ctx.globalAlpha = 0.2;
-    drawScene(ctx, sc, f, { background: false, skipIds });
+    drawScene(ctx, sc, f, { background: false, skipIds, camera });
     ctx.restore();
     // Frame
     ctx.save();
@@ -161,11 +164,11 @@ export default function EditorStage() {
         if (of < 0 || of >= sc.durationFrames) continue;
         ctx.save();
         ctx.globalAlpha = Math.abs(d) === 1 ? 0.22 : 0.1;
-        drawScene(ctx, sc, of, { background: false, skipIds });
+        drawScene(ctx, sc, of, { background: false, skipIds, camera });
         ctx.restore();
       }
     }
-    drawScene(ctx, sc, f, { background: false, skipIds });
+    drawScene(ctx, sc, f, { background: false, skipIds, camera });
     if (live) drawObject(ctx, live.obj, f);
     ctx.restore();
     ctx.strokeStyle = 'rgba(255,255,255,0.1)';
@@ -345,6 +348,7 @@ export default function EditorStage() {
     }
     if (e.button !== 0) return;
     if (st.playing) st.setPlaying(false);
+    if (st.cameraView) st.set({ cameraView: false });
     wrap.setPointerCapture(e.pointerId);
     const p = toScene(e);
     const tl = st.tool;
@@ -539,7 +543,13 @@ export default function EditorStage() {
 
   // ---------- overlay geometry ----------
   const sel = selectedId ? findObject(scene, selectedId) : undefined;
-  const selVisible = sel && isVisibleAt(sel.obj, frame) && sel.layer.visible && !playing;
+  const selVisible = sel && isVisibleAt(sel.obj, frame) && sel.layer.visible && !playing && !cameraView;
+  // The camera's box, shown while editing in scene space.
+  const cam = !playing && !cameraView ? findCamera(scene) : undefined;
+  const camBox =
+    cam && cam.layer.visible && isVisibleAt(cam.obj, frame)
+      ? corners(transformAt(cam.obj, frame), cam.obj.width, cam.obj.height).map(toScreen)
+      : null;
   let overlay: React.ReactNode = null;
   if (sel && selVisible) {
     const o = sel.obj;
@@ -661,6 +671,14 @@ export default function EditorStage() {
     >
       <canvas ref={canvasRef} />
       <svg className="overlay">
+        {camBox && (
+          <g pointerEvents="none">
+            <polygon points={camBox.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#38bdf8" strokeWidth={1.5} strokeDasharray="8 5" />
+            <text x={camBox[0].x + 6} y={camBox[0].y + 16} fill="#38bdf8" fontSize={11}>
+              Camera
+            </text>
+          </g>
+        )}
         {overlay}
         {preview}
         {drawTool && <circle ref={cursorRef} cx={-100} cy={-100} r={Math.max(1.5, brushR)} fill="none" stroke="#fff" strokeWidth={1} style={{ mixBlendMode: 'difference' }} />}

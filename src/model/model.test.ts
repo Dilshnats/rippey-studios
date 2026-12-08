@@ -338,3 +338,27 @@ describe('AI results', () => {
     expect(newImageObject('as_x', 'x', 10, 10, 5, 5).assetId).toBe('as_x');
   });
 });
+
+describe('sound and camera', () => {
+  it('places, edits and removes sound clips; fps changes keep them in time', async () => {
+    const { addAudioClip, updateAudioClip, removeAudioClip } = await import('./ops');
+    let s = newProject({ name: 'S', width: 100, height: 100, fps: 24, seconds: 4 });
+    s = addAudioClip(s, { id: 'au_1', assetId: 'as_1', name: 'Beat', startFrame: 12, offset: 0, duration: 3, volume: 1 });
+    s = updateAudioClip(s, 'au_1', { startFrame: -5.4, volume: 1.7 });
+    expect(s.audio![0]).toMatchObject({ startFrame: 0, volume: 1 });
+    s = updateAudioClip(s, 'au_1', { startFrame: 24 });
+    expect(setFps(s, 48).audio![0].startFrame).toBe(48);
+    expect(removeAudioClip(s, 'au_1').audio).toEqual([]);
+  });
+
+  it('adds one camera on its own top layer, and finds it again', async () => {
+    const { addCamera, findCamera } = await import('./ops');
+    const p = newProject({ name: 'C', width: 1080, height: 1920, fps: 30, seconds: 2 });
+    const a = addCamera(p);
+    const found = findCamera(a.scene)!;
+    expect(found.obj).toMatchObject({ id: a.id, type: 'camera', width: 1080, height: 1920 });
+    expect(found.layerIndex).toBe(a.scene.layers.length - 1);
+    expect(addCamera(a.scene).id).toBe(a.id);
+    expect(addCamera(a.scene).scene).toBe(a.scene);
+  });
+});

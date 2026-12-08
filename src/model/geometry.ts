@@ -77,7 +77,12 @@ export function hitObject(obj: SceneObject, frame: number, wx: number, wy: numbe
   const sy = Math.abs(t.scaleY) || 1;
   const tx = tolerance / sx;
   const ty = tolerance / sy;
-  return p.x >= -tx && p.y >= -ty && p.x <= obj.width + tx && p.y <= obj.height + ty;
+  const inside = p.x >= -tx && p.y >= -ty && p.x <= obj.width + tx && p.y <= obj.height + ty;
+  if (obj.type !== 'camera') return inside;
+  // A camera covers the whole frame, so only its edge picks it.
+  const ex = (tolerance * 2) / sx;
+  const ey = (tolerance * 2) / sy;
+  return inside && !(p.x > ex && p.y > ey && p.x < obj.width - ex && p.y < obj.height - ey);
 }
 
 /** Topmost selectable object under a world point: visible, unlocked layer; visible at frame. */

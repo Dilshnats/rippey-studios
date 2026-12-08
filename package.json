@@ -13,6 +13,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "chess.js": "^1.4.0",
     "fflate": "^0.8.4",
     "gifenc": "^1.0.3",
     "idb": "^8.0.4",

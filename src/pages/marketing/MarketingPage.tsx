@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BarChart3, Lightbulb, Megaphone, Plus, Target, Trash, Pencil } from 'lucide-react';
+import { BarChart3, Crown, Lightbulb, Megaphone, Plus, Target, Trash, Pencil } from 'lucide-react';
 import { Empty, IconButton, PageHeader, Segmented } from '@/components/ui/kit';
 import { Modal, askConfirm, askText } from '@/components/ui/overlays';
 import { NamedIcon } from '@/components/ui/iconMap';
@@ -10,6 +10,7 @@ import { list, listProjects, put, remove, saveProject } from '@/storage/repo';
 import { MARKETING_PRESETS, newProject } from '@/model/defaults';
 import type { MarketingEntry, MarketingEntryKind, ProjectMeta } from '@/model/types';
 import { uid } from '@/lib/id';
+import { ChessEditDialog } from '@/features/chess/ChessEditDialog';
 
 const PRESET_IDS = new Set(MARKETING_PRESETS.map((p) => p.id));
 const METRICS = ['views', 'likes', 'shares', 'clicks', 'sales'] as const;
@@ -127,6 +128,7 @@ export default function MarketingPage() {
   const entries = useLive(['marketing'], () => list<MarketingEntry>('marketing'));
   const [tab, setTab] = useState<MarketingEntryKind>('strategy');
   const [editing, setEditing] = useState<MarketingEntry | 'new' | null>(null);
+  const [chess, setChess] = useState(false);
 
   const ads = (projects ?? []).filter((p) => (p.preset && PRESET_IDS.has(p.preset)) || p.tags.includes('ad'));
   const shown = (entries ?? []).filter((e) => e.kind === tab).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
@@ -175,6 +177,28 @@ export default function MarketingPage() {
                 </button>
               );
             })}
+            <button className="card" style={{ padding: 12, textAlign: 'left' }} onClick={() => setChess(true)} data-tip="Famous sacrifice games with move effects and an original beat">
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 52 }}>
+                <span
+                  style={{
+                    width: 28,
+                    height: 50,
+                    borderRadius: 6,
+                    border: '2px solid #4B7399',
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#EAE9D2',
+                    background: '#4B739955',
+                  }}
+                >
+                  <Crown size={16} />
+                </span>
+                <span className="dim num" style={{ fontSize: 11 }}>
+                  9:16 · generated
+                </span>
+              </div>
+              <div style={{ fontWeight: 600, marginTop: 10, fontSize: 13 }}>Chess edit</div>
+            </button>
           </div>
         </section>
 
@@ -284,6 +308,7 @@ export default function MarketingPage() {
           )}
         </section>
       </div>
+      {chess && <ChessEditDialog onClose={() => setChess(false)} />}
       {editing && <EntryDialog kind={editing === 'new' ? tab : editing.kind} entry={editing === 'new' ? undefined : editing} ads={ads} onClose={() => setEditing(null)} />}
     </div>
   );

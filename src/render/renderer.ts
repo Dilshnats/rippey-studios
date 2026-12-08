@@ -1,6 +1,6 @@
 // One renderer for everything: the editor canvas, thumbnails, the storyboard
 // animatic and all exports draw through drawScene, so what you see is what you export.
-import type { DrawingObject, Scene, SceneObject, ShapeObject, Stroke } from '@/model/types';
+import type { BlendMode, CameraObject, DrawingObject, Scene, SceneObject, ShapeObject, Stroke, Transform } from '@/model/types';
 import { isVisibleAt, transformAt } from '@/model/interpolate';
 import { strokeBounds } from '@/model/strokes';
 import { assetIdsInScene, ensureImages, getImage } from './imageCache';
@@ -15,9 +15,38 @@ export interface DrawOptions {
   includeHidden?: boolean;
   /** Placeholder for images that are still loading. */
   placeholders?: boolean;
+  /** Look through the scene camera (default). The editor turns this off to edit in scene space. */
+  camera?: boolean;
 }
 
 const RAD = Math.PI / 180;
+
+const BLEND_OPS: Record<BlendMode, GlobalCompositeOperation> = {
+  normal: 'source-over',
+  add: 'lighter',
+  screen: 'screen',
+  multiply: 'multiply',
+  overlay: 'overlay',
+  color: 'color',
+  saturation: 'saturation',
+};
+
+/** The camera in use at a frame: the first camera on a visible layer that is visible then. */
+export function activeCamera(scene: Scene, frame: number): { obj: CameraObject; t: Transform } | undefined {
+  for (const layer of scene.layers) {
+    if (!layer.visible) continue;
+    for (const o of layer.objects) if (o.type === 'camera' && isVisibleAt(o, frame)) return { obj: o, t: transformAt(o, frame) };
+  }
+  return undefined;
+}
+
+/** Maps scene space to the video frame so the camera's box fills the frame. */
+export function applyCamera(ctx: Ctx, scene: Scene, t: Transform) {
+  ctx.translate(scene.width / 2, scene.height / 2);
+  ctx.scale(1 / (t.scaleX || 1), 1 / (t.scaleY || 1));
+  ctx.rotate(-t.rotation * RAD);
+  ctx.translate(-t.x, -t.y);
+}
 
 export function drawScene(ctx: Ctx, scene: Scene, frame: number, opts: DrawOptions = {}) {
   ctx.save();
@@ -25,22 +54,32 @@ export function drawScene(ctx: Ctx, scene: Scene, frame: number, opts: DrawOptio
     ctx.fillStyle = scene.background;
     ctx.fillRect(0, 0, scene.width, scene.height);
   }
+  const cam = opts.camera === false ? undefined : activeCamera(scene, frame);
   for (const layer of scene.layers) {
     if (!layer.visible && !opts.includeHidden) continue;
+    const viaCamera = cam && !layer.screen;
+    if (viaCamera) {
+      ctx.save();
+      applyCamera(ctx, scene, cam.t);
+    }
     for (const o of layer.objects) {
+      if (o.type === 'camera') continue;
       if (opts.skipIds?.has(o.id)) continue;
       if (!isVisibleAt(o, frame)) continue;
       drawObject(ctx, o, frame, opts);
     }
+    if (viaCamera) ctx.restore();
   }
   ctx.restore();
 }
 
 export function drawObject(ctx: Ctx, o: SceneObject, frame: number, opts: DrawOptions = {}) {
+  if (o.type === 'camera') return;
   const t = transformAt(o, frame);
   if (t.opacity <= 0.001) return;
   ctx.save();
   ctx.globalAlpha *= t.opacity;
+  if (o.blend && o.blend !== 'normal') ctx.globalCompositeOperation = BLEND_OPS[o.blend];
   ctx.translate(t.x, t.y);
   ctx.rotate(t.rotation * RAD);
   ctx.scale(t.scaleX, t.scaleY);

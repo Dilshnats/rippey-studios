@@ -5,6 +5,7 @@ import type { Scene } from '@/model/types';
 import { drawScene } from './renderer';
 import { assetIdsInScene, ensureImages } from './imageCache';
 import { canvasToBlob } from '@/lib/media';
+import { mixAudio } from './audio';
 
 export interface ExportRange {
   start: number;
@@ -95,15 +96,26 @@ export function mp4Available(): boolean {
 
 export async function exportMp4(scene: Scene, o: ExportOptions): Promise<Blob> {
   if (!mp4Available()) throw new Error('This browser cannot encode video (WebCodecs missing). Use Chrome or Edge.');
-  const { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, canEncodeVideo } = await import('mediabunny');
+  const { AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, canEncodeAudio, canEncodeVideo } =
+    await import('mediabunny');
   await ensureImages(assetIdsInScene(scene));
+  const sound = await mixAudio(scene, o.start, o.end);
   const { c, ctx, w, h } = makeCanvas(scene, o.scale, true);
   const codec = (await canEncodeVideo('avc', { width: w, height: h })) ? 'avc' : (await canEncodeVideo('vp9', { width: w, height: h })) ? 'vp9' : null;
   if (!codec) throw new Error('No supported video encoder for this size. Try a smaller scale.');
   const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
   const source = new CanvasSource(c, { codec, bitrate: QUALITY_HIGH, keyFrameInterval: 2 });
   output.addVideoTrack(source, { frameRate: scene.fps });
+  let audio: InstanceType<typeof AudioBufferSource> | null = null;
+  if (sound) {
+    const cfg = { numberOfChannels: sound.numberOfChannels, sampleRate: sound.sampleRate, bitrate: 192_000 };
+    const audioCodec = (await canEncodeAudio('aac', cfg)) ? 'aac' : (await canEncodeAudio('opus', cfg)) ? 'opus' : null;
+    if (!audioCodec) throw new Error('This browser cannot encode sound for MP4. Mute the sound to export the picture only.');
+    audio = new AudioBufferSource({ codec: audioCodec, bitrate: 192_000 });
+    output.addAudioTrack(audio);
+  }
   await output.start();
+  if (audio && sound) await audio.add(sound);
   const n = o.end - o.start + 1;
   try {
     for (let f = o.start; f <= o.end; f++) {

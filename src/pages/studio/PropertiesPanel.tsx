@@ -16,6 +16,7 @@ import {
   CornerDownLeft,
   X,
   Camera,
+  Video,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useEditor, useEditorApi } from '@/state/editor';
@@ -35,7 +36,17 @@ import {
   setObjectRange,
   updateObject,
 } from '@/model/ops';
-import { ANIM_PROPS, type AnimProp, type Easing, type ShapeObject, type Transform } from '@/model/types';
+import { ANIM_PROPS, type AnimProp, type BlendMode, type Easing, type ShapeObject, type Transform } from '@/model/types';
+
+const BLEND_LABELS: Record<BlendMode, string> = {
+  normal: 'Normal',
+  add: 'Add (glow)',
+  screen: 'Screen',
+  multiply: 'Multiply',
+  overlay: 'Overlay',
+  color: 'Color',
+  saturation: 'Saturation (gray)',
+};
 import { EASING_LABELS, FPS_OPTIONS, PROP_LABELS } from '@/model/defaults';
 import { PROP_ICONS } from './propIcons';
 import { round } from '@/lib/id';
@@ -75,7 +86,7 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
   const picked = selectedKey?.objectId === id ? o.keyframes.find((k) => k.id === selectedKey.keyId) : undefined;
   const activeKey = picked || kHere;
   const activeProp = picked ? selectedKey?.prop : undefined;
-  const TypeIcon = o.type === 'image' ? ImageIcon : o.type === 'drawing' ? PenLine : Shapes;
+  const TypeIcon = o.type === 'image' ? ImageIcon : o.type === 'drawing' ? PenLine : o.type === 'camera' ? Video : Shapes;
 
   const scaleChange = (axis: 'scaleX' | 'scaleY', pct: number) => {
     const v = pct / 100;
@@ -160,6 +171,24 @@ function ObjectProps({ id, onThumb }: { id: string; onThumb?: () => void }) {
             aria-label="Opacity"
           />
         </div>
+        {o.type !== 'camera' && (
+          <div className="prop-row">
+            <span className="lab">Blend</span>
+            <select
+              className="select sm"
+              value={o.blend ?? 'normal'}
+              onChange={(e) => apply((s) => updateObject(s, id, { blend: e.target.value === 'normal' ? undefined : (e.target.value as BlendMode) }))}
+              data-tip="How it mixes with what is below (Add = glow)"
+              aria-label="Blend"
+            >
+              {Object.entries(BLEND_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {mode === 'project' && (

@@ -11,18 +11,20 @@ import {
   Layers,
   Lock,
   LockOpen,
+  Monitor,
   PenLine,
   Plus,
   Shapes,
   Trash,
+  Video,
 } from 'lucide-react';
 import { useEditor, useEditorApi } from '@/state/editor';
 import { IconButton, InlineEdit } from '@/components/ui/kit';
 import { askConfirm } from '@/components/ui/overlays';
-import { addLayer, moveLayer, removeLayer, updateLayer } from '@/model/ops';
+import { addCamera, addLayer, moveLayer, removeLayer, updateLayer } from '@/model/ops';
 import type { SceneObject } from '@/model/types';
 
-const typeIcon = (o: SceneObject) => (o.type === 'image' ? ImageIcon : o.type === 'drawing' ? PenLine : Shapes);
+const typeIcon = (o: SceneObject) => (o.type === 'image' ? ImageIcon : o.type === 'drawing' ? PenLine : o.type === 'camera' ? Video : Shapes);
 
 export default function LayersPanel() {
   const api = useEditorApi();
@@ -58,6 +60,20 @@ export default function LayersPanel() {
             if (id) api.getState().set({ activeLayerId: id });
           }}
         />
+        <IconButton
+          icon={Video}
+          size="sm"
+          tip="Camera (zoom, pan, shake)"
+          onClick={() => {
+            let id = '';
+            apply((s) => {
+              const r = addCamera(s);
+              id = r.id;
+              return r.scene;
+            });
+            if (id) api.getState().select(id);
+          }}
+        />
         <IconButton icon={ArrowUp} size="sm" tip="Move layer up" onClick={() => apply((s) => moveLayer(s, activeLayerId, 'up'))} />
         <IconButton icon={ArrowDown} size="sm" tip="Move layer down" onClick={() => apply((s) => moveLayer(s, activeLayerId, 'down'))} />
       </div>
@@ -89,6 +105,16 @@ export default function LayersPanel() {
                 onClick={(e) => {
                   e.stopPropagation();
                   apply((s) => updateLayer(s, l.id, { visible: !l.visible }));
+                }}
+              />
+              <IconButton
+                icon={Monitor}
+                size="xs"
+                tip={l.screen ? 'Screen layer: stays still when the camera moves' : 'Moves with the camera (click to pin to the screen)'}
+                className={l.screen ? 'active' : ''}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  apply((s) => updateLayer(s, l.id, { screen: !l.screen || undefined }));
                 }}
               />
               <IconButton

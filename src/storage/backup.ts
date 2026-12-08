@@ -27,9 +27,10 @@ interface BackupFile {
   blobTypes: Record<string, string>;
 }
 
-function assetIdsInDoc(doc: { layers: ProjectDoc['layers'] }): string[] {
+function assetIdsInDoc(doc: { layers: ProjectDoc['layers']; audio?: ProjectDoc['audio'] }): string[] {
   const ids: string[] = [];
   for (const l of doc.layers) for (const o of l.objects) if (o.type === 'image') ids.push(o.assetId);
+  for (const c of doc.audio ?? []) ids.push(c.assetId);
   return ids;
 }
 

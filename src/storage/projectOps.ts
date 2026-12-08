@@ -24,7 +24,7 @@ export async function addImageAssetToProject(projectId: string, asset: Asset, ch
 }
 
 function sceneUsesAsset(s: Scene, assetId: string): boolean {
-  return s.layers.some((l) => l.objects.some((o) => o.type === 'image' && o.assetId === assetId));
+  return s.layers.some((l) => l.objects.some((o) => o.type === 'image' && o.assetId === assetId)) || !!s.audio?.some((c) => c.assetId === assetId);
 }
 
 /** Names of projects that place this asset on their canvas. */

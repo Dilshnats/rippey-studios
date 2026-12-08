@@ -4,6 +4,7 @@ import type { EditorState, Tool } from '@/state/editor';
 import { addKeyframe, applyTransformEdit, findObject, removeKeyframe, reorderObject } from '@/model/ops';
 import { keyframeAt, nextKeyframeFrame, prevKeyframeFrame, transformAt } from '@/model/interpolate';
 import { deleteSelected, duplicateSelected, importImageFiles } from './actions';
+import { playSceneAudio, preloadSceneAudio, stopSceneAudio } from '@/render/audio';
 import { pickFiles } from '@/components/ui/kit';
 
 const TOOL_KEYS: Record<string, Tool> = { v: 'select', h: 'hand', p: 'pencil', b: 'brush', e: 'eraser', r: 'rect', o: 'ellipse', t: 'triangle', l: 'line' };
@@ -142,8 +143,13 @@ export function usePlayback(api: StoreApi<EditorState> | null) {
       const { lo, hi } = bounds();
       let f = f0 + Math.floor(((now - t0) / 1000) * st.scene.fps);
       if (f > hi) {
-        if (st.loop && hi >= lo) f = lo + ((f - lo) % (hi - lo + 1));
-        else {
+        if (st.loop && hi >= lo) {
+          // Restart the clock at the loop point so picture and sound stay together.
+          f = lo;
+          f0 = lo;
+          t0 = now;
+          playSceneAudio(st.scene, lo, hi);
+        } else {
           api.setState({ frame: hi, playing: false });
           return;
         }
@@ -159,15 +165,23 @@ export function usePlayback(api: StoreApi<EditorState> | null) {
       f0 = f;
       t0 = performance.now();
       api.setState({ frame: f });
+      playSceneAudio(st.scene, f, hi);
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(loop);
     };
+    preloadSceneAudio(api.getState().scene);
     const unsub = api.subscribe((s, prev) => {
       if (s.playing && !prev.playing) start();
+      if (!s.playing && prev.playing) stopSceneAudio();
+      if (s.scene.audio !== prev.scene.audio) {
+        preloadSceneAudio(s.scene);
+        if (s.playing) playSceneAudio(s.scene, s.frame, s.range?.end ?? s.scene.durationFrames - 1);
+      }
     });
     return () => {
       unsub();
       cancelAnimationFrame(raf);
+      stopSceneAudio();
     };
   }, [api]);
 }

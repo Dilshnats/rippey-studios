@@ -2,10 +2,10 @@
 // which keeps undo/redo cheap and makes everything here easy to unit test.
 import { produce, type Draft } from 'immer';
 import { uid, clamp } from '@/lib/id';
-import type { AnimProp, Easing, Keyframe, Layer, Scene, SceneObject, Transform, TransformKey } from './types';
+import type { AnimProp, AudioClip, Easing, Keyframe, Layer, Scene, SceneObject, Transform, TransformKey } from './types';
 import { ANIM_PROPS, PROP_FIELDS, TRANSFORM_KEYS } from './types';
 import { keyEasing, keyframeAt, keyHas, keyProps, pickTransform, propOfField, transformAt } from './interpolate';
-import { newLayer } from './defaults';
+import { newCamera, newLayer } from './defaults';
 import { normalizeDrawing } from './strokes';
 
 export interface Found<L = Layer, O = SceneObject> {
@@ -397,7 +397,7 @@ export function addLayer<S extends Scene>(scene: S, name?: string, aboveLayerId?
   return { scene: next, id: layer.id };
 }
 
-export function updateLayer<S extends Scene>(scene: S, layerId: string, patch: Partial<Pick<Layer, 'name' | 'visible' | 'locked'>>): S {
+export function updateLayer<S extends Scene>(scene: S, layerId: string, patch: Partial<Pick<Layer, 'name' | 'visible' | 'locked' | 'screen'>>): S {
   return edit(scene, (d) => {
     const l = d.layers.find((x) => x.id === layerId);
     if (l) Object.assign(l, patch);
@@ -441,6 +441,7 @@ export function setFps<S extends Scene>(scene: S, fps: number): S {
     d.durationFrames = Math.max(1, f(d.durationFrames));
     d.fps = fps;
     d.markers.forEach((m) => (m.frame = f(m.frame)));
+    d.audio?.forEach((c) => (c.startFrame = f(c.startFrame)));
     for (const l of d.layers)
       for (const o of l.objects) {
         o.keyframes.forEach((k) => (k.frame = f(k.frame)));
@@ -477,4 +478,50 @@ export function allObjects<S extends Scene>(scene: S): SceneObject[] {
 
 export function layerOf<S extends Scene>(scene: S, objectId: string): Layer | undefined {
   return findObject(scene, objectId)?.layer;
+}
+
+// ---------- sound ----------
+
+export function addAudioClip<S extends Scene>(scene: S, clip: AudioClip): S {
+  return edit(scene, (d) => {
+    (d.audio ??= []).push(clip);
+  });
+}
+
+export function updateAudioClip<S extends Scene>(scene: S, id: string, patch: Partial<AudioClip>): S {
+  return edit(scene, (d) => {
+    const c = d.audio?.find((x) => x.id === id);
+    if (!c) return;
+    Object.assign(c, patch);
+    c.startFrame = Math.max(0, Math.round(c.startFrame));
+    c.volume = clamp(c.volume, 0, 1);
+  });
+}
+
+export function removeAudioClip<S extends Scene>(scene: S, id: string): S {
+  return edit(scene, (d) => {
+    if (d.audio) d.audio = d.audio.filter((c) => c.id !== id);
+  });
+}
+
+// ---------- camera ----------
+
+export function findCamera<S extends Scene>(scene: S): Found | undefined {
+  for (let li = 0; li < scene.layers.length; li++) {
+    const oi = scene.layers[li].objects.findIndex((o) => o.type === 'camera');
+    if (oi >= 0) return { layer: scene.layers[li], obj: scene.layers[li].objects[oi], layerIndex: li, objectIndex: oi };
+  }
+  return undefined;
+}
+
+/** Adds a camera on its own top layer (or returns the existing one). */
+export function addCamera<S extends Scene>(scene: S): { scene: S; id: string } {
+  const existing = findCamera(scene);
+  if (existing) return { scene, id: existing.obj.id };
+  const cam = newCamera(scene.width, scene.height);
+  const layer = { ...newLayer('Camera'), objects: [cam] };
+  const next = edit(scene, (d) => {
+    d.layers.push(layer as Draft<Layer>);
+  });
+  return { scene: next, id: cam.id };
 }

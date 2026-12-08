@@ -49,6 +49,8 @@ export interface EditorState<S extends Scene = Scene> {
   autoKey: boolean;
   easing: Easing;
   onion: boolean;
+  /** Paused frames are shown through the scene camera (editing is in scene space otherwise). */
+  cameraView: boolean;
   view: ViewState;
 
   // history
@@ -127,6 +129,7 @@ export function createEditorStore<S extends Scene>(initial: S, opts: EditorOptio
       autoKey: opts.autoKey ?? true,
       easing: opts.easing ?? 'easeInOut',
       onion: false,
+      cameraView: false,
       view: { zoom: 1, panX: 0, panY: 0, fitToken: 1 },
 
       apply: (fn, mergeKey) => {

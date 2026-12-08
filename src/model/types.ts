@@ -62,7 +62,11 @@ interface ObjectBase {
   outFrame?: number;
   /** Character this object came from, so AI requests can attach its rules. */
   characterId?: ID;
+  /** How it mixes with what is drawn below it. Missing = normal. */
+  blend?: BlendMode;
 }
+
+export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply' | 'overlay' | 'color' | 'saturation';
 
 export interface ImageObject extends ObjectBase {
   type: 'image';
@@ -97,7 +101,15 @@ export interface DrawingObject extends ObjectBase {
   strokes: Stroke[];
 }
 
-export type SceneObject = ImageObject | ShapeObject | DrawingObject;
+/**
+ * The scene camera. Its box is what the video shows: move it to pan, make it
+ * smaller to zoom in, rotate it to tilt. It is never drawn itself.
+ */
+export interface CameraObject extends ObjectBase {
+  type: 'camera';
+}
+
+export type SceneObject = ImageObject | ShapeObject | DrawingObject | CameraObject;
 export type SceneObjectType = SceneObject['type'];
 
 export interface Layer {
@@ -105,6 +117,8 @@ export interface Layer {
   name: string;
   visible: boolean;
   locked: boolean;
+  /** Screen layers stay still when the camera moves (titles, captions, flashes). */
+  screen?: boolean;
   /** Bottom to top (render order). */
   objects: SceneObject[];
 }
@@ -113,6 +127,22 @@ export interface Marker {
   id: ID;
   frame: number;
   label: string;
+}
+
+/** A sound placed on the timeline. */
+export interface AudioClip {
+  id: ID;
+  assetId: ID;
+  name: string;
+  /** Frame where it starts playing. */
+  startFrame: number;
+  /** Seconds skipped at the start of the sound. */
+  offset: number;
+  /** Seconds played. */
+  duration: number;
+  /** 0..1 */
+  volume: number;
+  muted?: boolean;
 }
 
 /** The editable content shared by projects and storyboard panels. */
@@ -126,6 +156,8 @@ export interface Scene {
   /** Bottom to top (render order). */
   layers: Layer[];
   markers: Marker[];
+  /** Music and sound effects. */
+  audio?: AudioClip[];
 }
 
 export interface ProjectDoc extends Scene {
