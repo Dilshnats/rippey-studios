@@ -323,6 +323,30 @@ export function renderMusic(plan: EditPlan): Stereo {
   };
   let seed = 1000;
 
+  if (plan.intro) {
+    // The puzzle question: dark cowbell, a soft kick, hats that speed up and a snare roll
+    // into the first game's crash ("think fast").
+    const i0 = plan.intro.startBeat;
+    const i1 = plan.intro.endBeat;
+    bus.add(impact(1.2, 80, seed++), at(i0), 0.45);
+    for (let st = i0 * 4; st < i1 * 4; st++) {
+      const b = st / 4;
+      const idx = Math.round((b - i0) * 4) % 64;
+      const note = MELODY[idx];
+      const t = at(b);
+      const left = i1 - b;
+      const ramp = 1 - left / (i1 - i0);
+      if (note !== null) {
+        bus.add(bell(note, true), t, 0.55, -0.1);
+        send.add(bell(note, true), t, 0.25);
+      }
+      if (st % 4 === 0) bus.add(K, t, 0.55);
+      if (st % 2 === 0 || ramp > 0.5) bus.add(hats[st % 4], t, 0.12 + 0.28 * ramp, 0.25);
+      if (left <= 1) bus.add(claps[st % 2], t, 0.25 + 0.5 * (1 - left), 0);
+    }
+    bus.add(riser(at(i1) - at(i1 - 2), seed++), at(i1 - 2), 0.5, 0);
+  }
+
   for (const g of plan.games) {
     // Every 16th from the game's start until shortly after the freeze (the tape stop needs material).
     let phase0 = g.startBeat;
@@ -330,7 +354,7 @@ export function renderMusic(plan: EditPlan): Stereo {
     const hypeFrom = g.builds[0]?.end ?? Infinity;
     const stop = g.freezeBeat + 1;
     bus.add(crash(1.8, seed++), at(g.startBeat), 0.55, 0.2);
-    if (g.index === 0) bus.add(impact(1.2, 80, seed++), 0, 0.45);
+    if (g.startBeat === 0) bus.add(impact(1.2, 80, seed++), 0, 0.45);
     for (let st = g.startBeat * 4; st < stop * 4; st++) {
       const b = st / 4;
       if (drops.has(b)) phase0 = b;

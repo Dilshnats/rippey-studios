@@ -2,7 +2,7 @@
 // moves, and on which beat it lands. The scene, the music and the sound
 // effects are all built from this one plan, so they stay in sync.
 import { Chess } from 'chess.js';
-import type { ChessGameDef } from './games';
+import { answerDef, type BookPuzzle, type ChessGameDef } from './games';
 
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type Side = 'w' | 'b';
@@ -66,12 +66,32 @@ export interface GamePlan {
   mated: { id: string; square: string };
 }
 
+/** A book puzzle shown before the games ("find the mate before the end"); its answer is the last game. */
+export interface IntroPlan {
+  puzzle: BookPuzzle;
+  toMove: Side;
+  startBeat: number;
+  endBeat: number;
+  pieces: PiecePlan[];
+}
+
 export interface EditPlan {
   bpm: number;
   fps: number;
+  intro?: IntroPlan;
   games: GamePlan[];
   totalBeats: number;
   totalFrames: number;
+}
+
+/** How long the puzzle question stays up before the first game (two bars). */
+export const INTRO_BEATS = 8;
+
+function piecesOf(chess: Chess): PiecePlan[] {
+  const pieces: PiecePlan[] = [];
+  for (const row of chess.board())
+    for (const c of row) if (c) pieces.push({ id: `${c.color}${c.type}-${c.square}`, type: c.type, color: c.color, square: c.square });
+  return pieces;
 }
 
 export function beatFrame(beat: number, bpm = BPM, fps = FPS): number {
@@ -83,16 +103,14 @@ export function beatSeconds(beat: number, bpm = BPM): number {
 }
 
 function planGame(def: ChessGameDef, index: number, startBeat: number, last: boolean): GamePlan {
-  const chess = new Chess();
-  const at = new Map<string, string>();
-  const pieces: PiecePlan[] = [];
-  for (const row of chess.board())
-    for (const c of row) {
-      if (!c) continue;
-      const id = `${c.color}${c.type}-${c.square}`;
-      at.set(c.square, id);
-      pieces.push({ id, type: c.type, color: c.color, square: c.square });
-    }
+  let chess: Chess;
+  try {
+    chess = def.fen ? new Chess(def.fen) : new Chess();
+  } catch {
+    throw new Error(`${def.title}: the start position is not valid`);
+  }
+  const pieces = piecesOf(chess);
+  const at = new Map<string, string>(pieces.map((p) => [p.square, p.id]));
 
   const sans = def.moves.trim().split(/\s+/);
   const plies: PlyPlan[] = [];
@@ -102,6 +120,7 @@ function planGame(def: ChessGameDef, index: number, startBeat: number, last: boo
   let prevBrilliant = false;
 
   sans.forEach((san, i) => {
+    const moveNo = chess.moveNumber();
     let m;
     try {
       m = chess.move(san);
@@ -141,7 +160,8 @@ function planGame(def: ChessGameDef, index: number, startBeat: number, last: boo
     // When it lands: quiet opening moves every half beat, the rest every beat,
     // two beats of build-up before a brilliant move and two to enjoy it after.
     const p = Math.ceil(prev);
-    let beat = i === 0 ? startBeat + 3 : fast ? prev + 0.5 : p + 1;
+    // A puzzle answer waits a little longer, so the position can be seen again first.
+    let beat = i === 0 ? startBeat + (def.answer ? 5 : 3) : fast ? prev + 0.5 : p + 1;
     if (prevBrilliant) beat = Math.max(beat, p + 3);
     if (brilliant && i > 0) {
       builds.push({ start: p + 1, end: p + 3, ply: i });
@@ -152,7 +172,6 @@ function planGame(def: ChessGameDef, index: number, startBeat: number, last: boo
       matePause = { start: beat - 1, end: beat };
     }
 
-    const moveNo = Math.floor(i / 2) + 1;
     plies.push({
       index: i,
       label: m.color === 'w' ? `${moveNo}. ${m.san}` : `${moveNo}... ${m.san}`,
@@ -196,16 +215,32 @@ function planGame(def: ChessGameDef, index: number, startBeat: number, last: boo
   };
 }
 
-/** Plans the games back to back. Throws if a game has an illegal move or does not end in mate. */
-export function planEdit(defs: ChessGameDef[], bpm = BPM, fps = FPS): EditPlan {
-  if (!defs.length) throw new Error('Pick at least one game');
+/**
+ * Plans the games back to back. With a book puzzle, its position opens the video and its answer
+ * closes it. Throws if a game has an illegal move or does not end in mate.
+ */
+export function planEdit(defs: ChessGameDef[], puzzle?: BookPuzzle, bpm = BPM, fps = FPS): EditPlan {
+  if (!defs.length && !puzzle) throw new Error('Pick at least one game');
   let start = 0;
-  const games = defs.map((d, i) => {
-    const g = planGame(d, i, start, i === defs.length - 1);
+  let intro: IntroPlan | undefined;
+  if (puzzle) {
+    let chess: Chess;
+    try {
+      chess = new Chess(puzzle.fen);
+    } catch {
+      throw new Error(`Puzzle ${puzzle.no}: the position is not valid`);
+    }
+    intro = { puzzle, toMove: chess.turn(), startBeat: 0, endBeat: INTRO_BEATS, pieces: piecesOf(chess) };
+    start = INTRO_BEATS;
+  }
+  const all = puzzle ? [...defs, answerDef(puzzle)] : defs;
+  const games = all.map((d, i) => {
+    const g = planGame(d, i, start, i === all.length - 1);
     start = g.endBeat;
     return g;
   });
-  return { bpm, fps, games, totalBeats: start, totalFrames: beatFrame(start, bpm, fps) };
+  if (puzzle && games[games.length - 1].plies.length !== 1) throw new Error(`Puzzle ${puzzle.no} must be a mate in one`);
+  return { bpm, fps, intro, games, totalBeats: start, totalFrames: beatFrame(start, bpm, fps) };
 }
 
 /** Centre of a square in scene pixels for a board whose top-left corner is (left, top). */

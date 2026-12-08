@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { isVisibleAt, transformAt } from '@/model/interpolate';
 import type { ImageObject } from '@/model/types';
-import { CHESS_GAMES } from './games';
-import { beatFrame, planEdit } from './plan';
-import { buildChessScene, sq, type ArtMap } from './build';
+import { BOOK_PUZZLES, CHESS_GAMES } from './games';
+import { beatFrame, INTRO_BEATS, planEdit } from './plan';
+import { buildChessScene, BY, SQ, sq, type ArtMap } from './build';
 import { editSeconds, renderMusic, renderSfx, SR, wavBlob } from './music';
 
 const fakeArt = new Proxy({}, { get: (_t, k) => ({ id: `as_${String(k)}`, w: 200, h: 80 }) }) as ArtMap;
@@ -38,6 +38,24 @@ describe('chess plan', () => {
   it('rejects illegal moves and games without mate', () => {
     expect(() => planEdit([{ ...CHESS_GAMES[0], moves: 'e4 e4' }])).toThrow(/not legal/);
     expect(() => planEdit([{ ...CHESS_GAMES[0], moves: 'e4 e5' }])).toThrow(/checkmate/);
+    expect(() => planEdit([])).toThrow(/at least one/);
+  });
+
+  it('opens with a book puzzle and answers it at the end', () => {
+    const q = BOOK_PUZZLES[0];
+    const p = planEdit([CHESS_GAMES[0]], q);
+    expect(p.intro).toMatchObject({ startBeat: 0, endBeat: INTRO_BEATS, toMove: 'w' });
+    expect(p.intro!.pieces.length).toBeGreaterThan(5);
+    expect(p.games[0].startBeat).toBe(INTRO_BEATS);
+    const ans = p.games[p.games.length - 1];
+    expect(ans.def.answer?.no).toBe(q.no);
+    expect(ans.plies).toHaveLength(1);
+    expect(ans.plies[0]).toMatchObject({ san: q.san, mate: true, label: `34. ${q.san}` });
+    expect(p.totalBeats).toBe(ans.endBeat);
+    // Every listed puzzle is a legal mate in one, alone or after games.
+    for (const b of BOOK_PUZZLES) expect(planEdit([], b).games[0].plies[0]).toMatchObject({ san: b.san, mate: true });
+    expect(() => planEdit([], { ...q, san: 'Qa7' })).toThrow(/checkmate/);
+    expect(() => planEdit([], { ...q, fen: 'not a position' })).toThrow(/not valid/);
   });
 });
 
@@ -86,6 +104,30 @@ describe('chess scene', () => {
       expect(banners.length).toBe(2);
       for (const b of banners) if (b.transform.y > 960) expect(b.transform.y + 120).toBeLessThanOrEqual(whiteTop + 20);
     });
+  });
+
+  it('shows the book puzzle first and plays its answer last', () => {
+    const q = BOOK_PUZZLES[1];
+    const p = planEdit([CHESS_GAMES[1]], q);
+    const built = buildChessScene(p, fakeArt).scene;
+    const all = built.layers.flatMap((l) => l.objects);
+    const end = beatFrame(INTRO_BEATS) - 1;
+    const pieces = all.filter((o) => /^Puzzle (white|black) /.test(o.name));
+    expect(pieces).toHaveLength(p.intro!.pieces.length);
+    for (const o of pieces) {
+      expect(isVisibleAt(o, 20)).toBe(true);
+      expect(isVisibleAt(o, end + 1)).toBe(false);
+    }
+    const title = all.find((o) => o.name === `Puzzle ${q.no}: mate in one`)!;
+    expect(isVisibleAt(title, 0)).toBe(true);
+    expect(isVisibleAt(title, end + 1)).toBe(false);
+    // The book tag sits under the board, above the area apps cover with the caption.
+    const tag = all.find((o) => o.name === 'From the book tag')!;
+    expect(isVisibleAt(tag, beatFrame(4))).toBe(true);
+    expect(tag.transform.y - tag.height / 2).toBeGreaterThan(BY + SQ * 8);
+    expect(tag.transform.y + 64).toBeLessThan(1560);
+    expect(built.markers.map((m) => m.label)).toContain(`Answer: puzzle ${q.no}`);
+    expect(built.durationFrames).toBe(p.totalFrames);
   });
 
   it('pins the players to the screen above the frozen board', () => {
@@ -153,6 +195,16 @@ describe('chess sound', () => {
     expect(playing).toBeGreaterThan(0.05);
     // Once the tape has stopped only the fading boom is left.
     expect(rms(g.freezeBeat * beat + 1.5, seconds - 0.05)).toBeLessThan(playing * 0.5);
+  });
+
+  it('plays a beat under the puzzle question', () => {
+    const p = planEdit([], BOOK_PUZZLES[2]);
+    const m = renderMusic(p);
+    const beat = 60 / p.bpm;
+    let s = 0;
+    const n = Math.round(INTRO_BEATS * beat * SR);
+    for (let i = 0; i < n; i++) s += m.L[i] ** 2;
+    expect(Math.sqrt(s / n)).toBeGreaterThan(0.03);
   });
 
   it('renders move sounds and writes a WAV', async () => {

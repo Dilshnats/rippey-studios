@@ -37,6 +37,53 @@ export interface ChessGameDef {
   /** Cut-out portraits that hover beside the board (no picture of Count Isouard is known). */
   whitePhoto?: PlayerPhotoId;
   blackPhoto?: PlayerPhotoId;
+  /** Start from this position (FEN) instead of the normal start. */
+  fen?: string;
+  /** Set when this "game" is the answer to the book puzzle shown at the start. */
+  answer?: BookPuzzle;
+}
+
+/** The book the puzzle hook comes from. Its cover is public/chess/book/cover.webp. */
+export const BOOK = { title: 'Checkmate in One!', subtitle: '300 Chess Puzzles for Kids' };
+
+/** A mate-in-one puzzle from the book: Lichess open database (CC0), checked to have exactly one mating move. */
+export interface BookPuzzle {
+  /** Puzzle number in the book. */
+  no: number;
+  fen: string;
+  /** The one mating move. */
+  san: string;
+  /** The answer as the book prints it. */
+  words: string;
+  /** Lichess puzzle id. */
+  lichess: string;
+}
+
+/**
+ * A few of the book's puzzles for opening a video ("find the mate before the end").
+ * Only the ones used in videos live here, not the whole book.
+ */
+export const BOOK_PUZZLES: BookPuzzle[] = [
+  { no: 134, fen: '1Q6/5pk1/6p1/4p1q1/3r4/1P1B1P2/1PPr4/1K5R w - - 7 34', san: 'Qh8#', words: 'Queen to h8', lichess: 'w9rAY' },
+  { no: 164, fen: 'r2q2k1/5r2/p2p2p1/5p2/PpBBPP2/8/5K2/7R w - - 2 29', san: 'Rh8#', words: 'Rook to h8', lichess: '0GyKc' },
+  { no: 143, fen: '8/6R1/7p/6pk/7P/1p3PP1/2bK1B1r/8 w - - 5 47', san: 'g4#', words: 'Pawn to g4', lichess: '9xLvK' },
+  { no: 138, fen: '4k3/p7/1p1Q4/1P1p2p1/P2b2q1/2p4p/2B2P1P/5K2 w - - 4 50', san: 'Bg6#', words: 'Bishop to g6', lichess: '04tyZ' },
+];
+
+/** The puzzle's answer, played as a one-move "game" at the end of the video. */
+export function answerDef(p: BookPuzzle): ChessGameDef {
+  return {
+    id: `puzzle-${p.no}`,
+    title: 'DID YOU FIND IT?',
+    place: `Puzzle ${p.no} from the book ${BOOK.title}`,
+    white: 'White to move',
+    black: 'Black',
+    moves: p.san,
+    brilliant: [],
+    fastUntil: 0,
+    fen: p.fen,
+    answer: p,
+  };
 }
 
 export const CHESS_GAMES: ChessGameDef[] = [

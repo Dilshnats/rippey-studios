@@ -7,12 +7,14 @@ import type { AssetFolder, AudioClip, ProjectDoc } from '@/model/types';
 import { addAsset, put, saveProject } from '@/storage/repo';
 import { drawChessArt } from './art';
 import { buildChessScene, type ArtMap } from './build';
-import { CHESS_GAMES } from './games';
+import { BOOK_PUZZLES, CHESS_GAMES } from './games';
 import { combinedPeak, editSeconds, renderMusic, renderSfx, wavBlob } from './music';
 import { planEdit } from './plan';
 
 export interface ChessEditOptions {
   gameIds: string[];
+  /** Open with this book puzzle (BOOK_PUZZLES) and answer it at the end. */
+  puzzleNo?: number;
   name?: string;
   onStep?: (label: string, fraction: number) => void;
 }
@@ -24,7 +26,12 @@ export async function generateChessEdit(o: ChessEditOptions): Promise<string> {
     o.onStep?.(label, f);
     await tick();
   };
-  const plan = planEdit(CHESS_GAMES.filter((g) => o.gameIds.includes(g.id)));
+  const puzzle = o.puzzleNo === undefined ? undefined : BOOK_PUZZLES.find((p) => p.no === o.puzzleNo);
+  if (o.puzzleNo !== undefined && !puzzle) throw new Error(`No book puzzle ${o.puzzleNo}`);
+  const plan = planEdit(
+    CHESS_GAMES.filter((g) => o.gameIds.includes(g.id)),
+    puzzle,
+  );
 
   await step('Drawing the board and pieces', 0.03);
   const art = await drawChessArt(plan);
@@ -70,15 +77,17 @@ export async function generateChessEdit(o: ChessEditOptions): Promise<string> {
   });
   scene.audio = [clip(beat.id, 'Phonk beat', vm), clip(sounds.id, 'Move sounds', vf)];
 
+  const games = plan.games.filter((g) => !g.def.answer);
+  const base = games.length > 1 ? `Chess edit: ${games.length} sacrifices` : games.length ? `Chess edit: ${games[0].def.title}` : 'Chess puzzle';
   const doc: ProjectDoc = {
     ...newProject({
-      name: o.name ?? (plan.games.length > 1 ? `Chess edit: ${plan.games.length} sacrifices` : `Chess edit: ${plan.games[0].def.title}`),
+      name: o.name ?? (puzzle ? `${base} + book puzzle ${puzzle.no}` : base),
       width: scene.width,
       height: scene.height,
       fps: scene.fps,
       seconds,
       preset: 'tiktok',
-      tags: ['ad', 'chess'],
+      tags: puzzle ? ['ad', 'chess', 'book'] : ['ad', 'chess'],
     }),
     ...scene,
   };

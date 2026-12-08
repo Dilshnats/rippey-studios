@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Crown } from 'lucide-react';
 import { Modal } from '@/components/ui/overlays';
-import { CHESS_GAMES } from './games';
+import { BOOK, BOOK_PUZZLES, CHESS_GAMES } from './games';
 
 /** Picks the games and makes a chess edit project. */
 export function ChessEditDialog({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
   const [picked, setPicked] = useState<string[]>(CHESS_GAMES.map((g) => g.id));
+  /** Book puzzle number, or 0 for none. */
+  const [puzzleNo, setPuzzleNo] = useState(0);
   const [busy, setBusy] = useState<{ label: string; f: number } | null>(null);
   const [error, setError] = useState('');
 
@@ -17,7 +19,7 @@ export function ChessEditDialog({ onClose }: { onClose: () => void }) {
     try {
       // The generator (chess rules, art, synth) loads only when it is used.
       const { generateChessEdit } = await import('./generate');
-      const id = await generateChessEdit({ gameIds: picked, onStep: (label, f) => setBusy({ label, f }) });
+      const id = await generateChessEdit({ gameIds: picked, puzzleNo: puzzleNo || undefined, onStep: (label, f) => setBusy({ label, f }) });
       onClose();
       nav(`/studio/${id}`);
     } catch (e) {
@@ -37,7 +39,7 @@ export function ChessEditDialog({ onClose }: { onClose: () => void }) {
           <button className="btn ghost" onClick={onClose} disabled={!!busy}>
             Cancel
           </button>
-          <button className="btn primary" onClick={make} disabled={!!busy || !picked.length}>
+          <button className="btn primary" onClick={make} disabled={!!busy || (!picked.length && !puzzleNo)}>
             {busy ? 'Making…' : 'Make it'}
           </button>
         </>
@@ -70,6 +72,20 @@ export function ChessEditDialog({ onClose }: { onClose: () => void }) {
           );
         })}
       </div>
+      <label style={{ display: 'grid', gap: 4, marginTop: 12, fontSize: 12 }}>
+        <span style={{ fontWeight: 600 }}>Open with a puzzle from {BOOK.title}</span>
+        <select value={puzzleNo} disabled={!!busy} onChange={(e) => setPuzzleNo(Number(e.target.value))}>
+          <option value={0}>No puzzle</option>
+          {BOOK_PUZZLES.map((p) => (
+            <option key={p.no} value={p.no}>
+              Puzzle {p.no} · {p.words}
+            </option>
+          ))}
+        </select>
+        <span className="dim" style={{ fontSize: 11 }}>
+          “Mate in one” opens the video with the book named under the board; the answer plays at the end. With no games picked it makes a short puzzle video.
+        </span>
+      </label>
       {busy && (
         <div style={{ marginTop: 14 }}>
           <div className="dim" style={{ fontSize: 12, marginBottom: 6 }}>

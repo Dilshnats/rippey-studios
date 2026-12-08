@@ -1,9 +1,9 @@
 // Draws every picture a chess edit needs (board, pieces, glows, beams, badges,
-// titles) on canvases in the browser. The player portraits are cut-outs that ship
-// with the app (public/chess/players); nothing is fetched from other sites.
+// titles) on canvases in the browser. The player portraits (public/chess/players) and
+// the book cover (public/chess/book) ship with the app; nothing is fetched from other sites.
 import { loadImageElement } from '@/lib/media';
 import type { AssetCategory } from '@/model/types';
-import { PLAYER_PHOTOS, type PlayerPhotoId } from './games';
+import { BOOK, PLAYER_PHOTOS, type PlayerPhotoId } from './games';
 import { pieceSvg } from './pieces';
 import type { EditPlan, PieceType, Side } from './plan';
 
@@ -302,20 +302,55 @@ function badge(text: string, fill: string, edge: string): HTMLCanvasElement {
   return c;
 }
 
-function titleBlock(n: number, count: number, title: string, place: string): HTMLCanvasElement {
+function titleBlock(kicker: string, title: string, place: string): HTMLCanvasElement {
   const { c, x } = canvas(1000, 200);
   x.font = `800 26px ${UI}`;
   x.letterSpacing = '6px';
   x.textAlign = 'center';
   x.textBaseline = 'middle';
   x.fillStyle = TEAL;
-  x.fillText(count > 1 ? `GAME ${n + 1} / ${count}` : 'CHESS', 500, 26);
+  x.fillText(kicker, 500, 26);
   x.letterSpacing = '0px';
   fit(x, title, (px) => `italic 900 ${px}px ${HEAVY}`, 92, 940);
   glowText(x, title, 500, 100, '#ffffff', 'rgba(80, 160, 255, 0.9)', 30, '#0b1222');
-  x.font = `600 30px ${UI}`;
+  fit(x, place, (px) => `600 ${px}px ${UI}`, 30, 960);
   x.fillStyle = '#9fb0c8';
   x.fillText(place, 500, 170);
+  return c;
+}
+
+/** "From the book" tag with a small cover, shown under the board while the puzzle is up. */
+function bookTag(cover: HTMLImageElement | null): HTMLCanvasElement {
+  const { c, x } = canvas(760, 128);
+  x.fillStyle = 'rgba(8, 14, 28, 0.82)';
+  x.strokeStyle = 'rgba(120, 180, 255, 0.55)';
+  x.lineWidth = 3;
+  x.beginPath();
+  x.roundRect(2, 2, 756, 124, 22);
+  x.fill();
+  x.stroke();
+  let left = 30;
+  if (cover) {
+    const h = 104;
+    const w = Math.round((cover.naturalWidth * h) / cover.naturalHeight);
+    x.save();
+    x.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    x.shadowBlur = 10;
+    x.drawImage(cover, 14, 12, w, h);
+    x.restore();
+    left = 14 + w + 22;
+  }
+  const width = 740 - left;
+  x.textAlign = 'left';
+  x.textBaseline = 'middle';
+  x.font = `800 22px ${UI}`;
+  x.letterSpacing = '4px';
+  x.fillStyle = TEAL;
+  x.fillText('FROM THE BOOK', left, 40);
+  x.letterSpacing = '0px';
+  fit(x, BOOK.title, (px) => `italic 900 ${px}px ${HEAVY}`, 50, width);
+  x.fillStyle = '#ffd34d';
+  x.fillText(BOOK.title, left, 86);
   return c;
 }
 
@@ -351,12 +386,10 @@ function brilliantBanner(label: string, badgeArt: HTMLCanvasElement): HTMLCanvas
   return c;
 }
 
-function mateBanner(label: string, winner: string): HTMLCanvasElement {
+function mateBanner(line: string): HTMLCanvasElement {
   const { c, x } = canvas(1000, 320);
   fit(x, 'CHECKMATE', (px) => `italic 900 ${px}px ${HEAVY}`, 150, 960);
   glowText(x, 'CHECKMATE', 500, 120, '#ffffff', 'rgba(255, 40, 40, 0.95)', 40, '#2a0505');
-  x.font = `800 44px ${UI}`;
-  const line = `${label}  ·  ${winner} wins`;
   fit(x, line, (px) => `800 ${px}px ${UI}`, 44, 940);
   glowText(x, line, 500, 258, '#ffffff', 'rgba(255, 60, 60, 0.7)', 14);
   return c;
@@ -422,15 +455,25 @@ export async function drawChessArt(plan: EditPlan): Promise<ArtPiece[]> {
   const brilliant = badge('!!', TEAL, '#13806f');
   add('badge-brilliant', 'Brilliant badge', 'images', brilliant);
   add('badge-mate', 'Checkmate badge', 'images', badge('#', '#e2403a', '#9c201b'));
+  if (plan.intro) {
+    const it = plan.intro;
+    const toMove = it.toMove === 'w' ? 'White' : 'Black';
+    add('title-intro', `Puzzle ${it.puzzle.no} title`, 'images', titleBlock(`PUZZLE ${it.puzzle.no}`, 'MATE IN ONE', `${toMove} to move · answer at the end`));
+    const cover = await loadImageElement(`${import.meta.env.BASE_URL}chess/book/cover.webp`).catch(() => null);
+    add('tag-intro', `${BOOK.title} tag`, 'images', bookTag(cover));
+  }
+  const count = plan.games.filter((g) => !g.def.answer).length;
   for (const g of plan.games) {
     const n = g.index;
-    add(`title-${n}`, `${g.def.title} title`, 'images', titleBlock(n, plan.games.length, g.def.title, g.def.place));
+    const kicker = g.def.answer ? 'THE ANSWER' : count > 1 ? `GAME ${n + 1} / ${count}` : 'CHESS';
+    add(`title-${n}`, `${g.def.title} title`, 'images', titleBlock(kicker, g.def.title, g.def.place));
     add(`white-${n}`, `${g.def.white} name`, 'images', playerBar(g.def.white, pieces.get('wk')!, 'w'));
     add(`black-${n}`, `${g.def.black} name`, 'images', playerBar(g.def.black, pieces.get('bk')!, 'b'));
     const bp = g.plies.find((p) => p.brilliant);
     add(`brilliant-${n}`, `${g.def.title} brilliant`, 'images', brilliantBanner(bp?.label ?? '', brilliant));
     const mp = g.plies[g.plies.length - 1];
-    add(`mate-${n}`, `${g.def.title} checkmate`, 'images', mateBanner(mp.label, mp.color === 'w' ? g.def.white : g.def.black));
+    const line = g.def.answer ? `${mp.san}  ·  ${g.def.answer.words}` : `${mp.label}  ·  ${mp.color === 'w' ? g.def.white : g.def.black} wins`;
+    add(`mate-${n}`, `${g.def.title} checkmate`, 'images', mateBanner(line));
     for (const [side, id] of [['w', g.def.whitePhoto], ['b', g.def.blackPhoto]] as [Side, PlayerPhotoId | undefined][]) {
       if (!id) continue;
       const card = await playerSticker(id, side);

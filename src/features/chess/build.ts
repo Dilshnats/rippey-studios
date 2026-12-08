@@ -254,11 +254,49 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
   const bd = ref('board');
   image(L.board, 'board', 'Board', bd.w, bd.h, BX + SQ * 4, BY + SQ * 4);
 
+  // ---------- book puzzle: the question opens the video, the answer is the last "game" ----------
+  if (plan.intro) {
+    const it = plan.intro;
+    const i0 = F(it.startBeat);
+    const iOut = F(it.endBeat) - 1;
+    markers.push({ id: uid('mk'), frame: i0, label: `Puzzle ${it.puzzle.no}: mate in one` });
+    for (const p of it.pieces) {
+      const { x, y } = sq(p.square);
+      const o = image(L.pieces, `piece-${p.color}${p.type}`, `Puzzle ${p.color === 'w' ? 'white' : 'black'} ${PIECE_NAMES[p.type]} ${p.square}`, SQ, SQ, x, y, i0, iOut);
+      const tr = new Track(o.transform);
+      const d = i0 + 1 + Math.round(Math.abs(p.square.charCodeAt(0) - 97 - 3.5) * 1.4);
+      tr.alpha(d, 0, 'easeOut').alpha(d + 3, 1);
+      tr.scale(d, 1.7, 1.7, 'easeOut').scale(d + 6, 1);
+      tr.pos(d, x, y - 60, 'easeOut').pos(d + 6, x, y);
+      o.keyframes = tr.build();
+    }
+    sound(i0, 'whoosh', W / 2, 0.8);
+    sound(i0 + 5, 'tap', W / 2, 0.5);
+    sound(i0 + 9, 'tap', W / 2, 0.4);
+    const qt = ref('title-intro');
+    const title = image(L.text, 'title-intro', `Puzzle ${it.puzzle.no}: mate in one`, qt.w, qt.h, W / 2, 205, i0, iOut);
+    const tt = new Track(title.transform);
+    tt.scale(i0, 1.5, 1.5, 'easeOut').scale(i0 + 8, 1);
+    tt.alpha(i0, 0, 'easeOut').alpha(i0 + 4, 1);
+    // A nudge every other beat: "your move".
+    for (let b = it.startBeat + 2; b < it.endBeat; b += 2) tt.scale(F(b), 1.07, 1.07, 'easeOut').scale(F(b) + 7, 1);
+    title.keyframes = tt.build();
+    const tg = ref('tag-intro');
+    const ty = BY + SQ * 8 + 16 + tg.h / 2;
+    const fTag = i0 + F(1);
+    const tag = image(L.text, 'tag-intro', 'From the book tag', tg.w, tg.h, W / 2, ty, fTag, iOut);
+    const tk = new Track(tag.transform);
+    tk.alpha(fTag, 0, 'easeOut').alpha(fTag + 6, 1);
+    tk.pos(fTag, W / 2, ty + 40, 'easeOut').pos(fTag + 8, W / 2, ty);
+    tag.keyframes = tk.build();
+    for (let b = it.startBeat + 1; b < it.endBeat; b++) pulses.push(F(b));
+  }
+
   plan.games.forEach((g: GamePlan) => {
     const g0 = F(g.startBeat);
     const gOut = F(g.endBeat) - 1;
     const n = g.index;
-    markers.push({ id: uid('mk'), frame: g0, label: `Game ${n + 1}: ${g.def.title}` });
+    markers.push({ id: uid('mk'), frame: g0, label: g.def.answer ? `Answer: puzzle ${g.def.answer.no}` : `Game ${n + 1}: ${g.def.title}` });
 
     // Players and title.
     const bw = ref(`black-${n}`);
@@ -324,7 +362,7 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
     const pop = (p: Portrait, f: number, peak: number, end: number) => {
       p.tr.scale(f, 1, 1, 'easeOut').scale(f + 5, peak, peak, 'easeInOut').scale(f + 12, end);
     };
-    flash(g0, n === 0 ? 0.55 : 0.95, 9, `Game ${n + 1} flash`);
+    flash(g0, g0 === 0 ? 0.55 : 0.95, 9, `Game ${n + 1} flash`);
     sound(g0, 'whoosh', W / 2, 0.9);
 
     // Camera: punch out from a slight zoom at the start of every game.
