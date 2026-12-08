@@ -46,7 +46,7 @@ const MARKETING_STARTERS: [string, string][] = [
 async function seedOobie(): Promise<void> {
   let coverId: string | undefined;
   try {
-    const res = await fetch('/seed/oobie_profile.png');
+    const res = await fetch(`${import.meta.env.BASE_URL}seed/oobie_profile.png`);
     if (res.ok) {
       const blob = await res.blob();
       const asset = await addAsset(blob, 'Oobie profile.png', { category: 'characters', tags: ['oobie', 'mascot'] });
