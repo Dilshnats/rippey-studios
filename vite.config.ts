@@ -43,6 +43,8 @@ function devSave(): Plugin {
 }
 
 export default defineConfig({
+  // GitHub Pages serves the site under /rippey-studios/; local dev and preview stay at /.
+  base: process.env.PAGES_BASE ?? '/',
   plugins: [react(), devSave()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
