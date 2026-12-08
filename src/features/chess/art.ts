@@ -1,7 +1,9 @@
 // Draws every picture a chess edit needs (board, pieces, glows, beams, badges,
-// titles) on canvases in the browser. Nothing is downloaded.
+// titles) on canvases in the browser. The player portraits are cut-outs that ship
+// with the app (public/chess/players); nothing is fetched from other sites.
 import { loadImageElement } from '@/lib/media';
 import type { AssetCategory } from '@/model/types';
+import { PLAYER_PHOTOS, type PlayerPhotoId } from './games';
 import { pieceSvg } from './pieces';
 import type { EditPlan, PieceType, Side } from './plan';
 
@@ -360,6 +362,41 @@ function mateBanner(label: string, winner: string): HTMLCanvasElement {
   return c;
 }
 
+/** A player's cut-out as a sticker: white outline, soft glow in the side's colour. */
+function sticker(img: HTMLImageElement, side: Side): HTMLCanvasElement {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const ol = Math.round(h * 0.018);
+  const pad = ol + Math.round(h * 0.05);
+  const sil = canvas(w, h);
+  sil.x.drawImage(img, 0, 0);
+  sil.x.globalCompositeOperation = 'source-in';
+  sil.x.fillStyle = '#ffffff';
+  sil.x.fillRect(0, 0, w, h);
+  const edge = canvas(w + pad * 2, h + pad * 2);
+  for (let a = 0; a < 24; a++) {
+    const t = (a / 24) * Math.PI * 2;
+    edge.x.drawImage(sil.c, pad + Math.cos(t) * ol, pad + Math.sin(t) * ol);
+  }
+  const { c, x } = canvas(w + pad * 2, h + pad * 2);
+  x.save();
+  x.shadowColor = side === 'w' ? 'rgba(120, 190, 255, 0.95)' : 'rgba(186, 120, 255, 0.95)';
+  x.shadowBlur = pad * 0.9;
+  x.drawImage(edge.c, 0, 0);
+  x.restore();
+  x.drawImage(img, pad, pad);
+  return c;
+}
+
+async function playerSticker(id: PlayerPhotoId, side: Side): Promise<HTMLCanvasElement | null> {
+  try {
+    const img = await loadImageElement(`${import.meta.env.BASE_URL}chess/players/${PLAYER_PHOTOS[id].file}`);
+    return sticker(img, side);
+  } catch {
+    return null; // the video still works without the portraits
+  }
+}
+
 /** Every picture the plan needs, keyed the way build.ts asks for them. */
 export async function drawChessArt(plan: EditPlan): Promise<ArtPiece[]> {
   const out: ArtPiece[] = [];
@@ -394,6 +431,11 @@ export async function drawChessArt(plan: EditPlan): Promise<ArtPiece[]> {
     add(`brilliant-${n}`, `${g.def.title} brilliant`, 'images', brilliantBanner(bp?.label ?? '', brilliant));
     const mp = g.plies[g.plies.length - 1];
     add(`mate-${n}`, `${g.def.title} checkmate`, 'images', mateBanner(mp.label, mp.color === 'w' ? g.def.white : g.def.black));
+    for (const [side, id] of [['w', g.def.whitePhoto], ['b', g.def.blackPhoto]] as [Side, PlayerPhotoId | undefined][]) {
+      if (!id) continue;
+      const card = await playerSticker(id, side);
+      if (card) add(`photo-${side}-${n}`, `${PLAYER_PHOTOS[id].name} portrait`, 'characters', card);
+    }
   }
   return out;
 }

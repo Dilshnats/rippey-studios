@@ -167,9 +167,14 @@ function Inspector({ asset, folders, onClose }: { asset: Asset; folders: AssetFo
             <Trash size={14} />
           </button>
         </div>
-        {asset.kind !== 'image' && (
+        {asset.kind === 'audio' && (
+          <div className="dim" style={{ marginTop: 12, fontSize: 12 }}>
+            Studio → timeline → Sound → + adds it at the playhead
+          </div>
+        )}
+        {asset.kind !== 'image' && asset.kind !== 'audio' && (
           <div className="soon-box" style={{ marginTop: 12 }}>
-            <span className="badge soon">Planned</span> {asset.kind === 'audio' ? 'Audio tracks' : 'Video clips'} in the timeline
+            <span className="badge soon">Planned</span> Video clips in the timeline
           </div>
         )}
       </div>

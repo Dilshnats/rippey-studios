@@ -6,7 +6,7 @@ import { identityTransform, newLayer } from '@/model/defaults';
 import { ease, lerp } from '@/model/interpolate';
 import type { BlendMode, CameraObject, Easing, ImageObject, Layer, Marker, Scene, ShapeObject } from '@/model/types';
 import { Track } from './keys';
-import { beatFrame, squareXY, type EditPlan, type GamePlan, type PieceType, type PlyPlan } from './plan';
+import { beatFrame, squareXY, type EditPlan, type GamePlan, type PieceType, type PlyPlan, type Side } from './plan';
 
 export const W = 1080;
 export const H = 1920;
@@ -39,6 +39,24 @@ export const sq = (square: string) => squareXY(square, BX, BY, SQ);
 /** Where big banners sit on screen: above or below the action. */
 const BANNER_HIGH = 560;
 const BANNER_LOW = 1430;
+/** With White's portrait under the board, the low banner moves up over the board's bottom rows instead. */
+const BANNER_LOW_PHOTO = 1250;
+
+/** Height of a player portrait (with its glow), and the title's size once portraits show. */
+const PORTRAIT_H = 330;
+const TITLE_SMALL = 0.62;
+/** Portraits' right edge: clear of the like and share buttons phone apps draw down the right side. */
+const PORTRAIT_RIGHT = 975;
+
+interface Portrait {
+  o: ImageObject;
+  tr: Track;
+  x: number;
+  y: number;
+  pw: number;
+  /** Frame it pops in. */
+  fIn: number;
+}
 
 /** Pseudo-random -1..1, the same every time for the same input. */
 function rnd(i: number): number {
@@ -80,6 +98,7 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
   const L = {
     backdrop: newLayer('Backdrop'),
     board: newLayer('Board'),
+    players: newLayer('Players'),
     squares: newLayer('Squares'),
     under: newLayer('Glow'),
     pieces: newLayer('Pieces'),
@@ -90,7 +109,8 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
     flash: newLayer('Flash'),
     camera: newLayer('Camera'),
   };
-  for (const l of [L.backdrop, L.freeze, L.text, L.flash]) l.screen = true;
+  // Portraits stay put on screen while the camera pushes in, so the players watch every big moment.
+  for (const l of [L.backdrop, L.players, L.freeze, L.text, L.flash]) l.screen = true;
 
   const ref = (key: string): ArtRef => {
     const r = art[key];
@@ -252,12 +272,58 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
     fadeIn(image(L.board, `white-${n}`, `${g.def.white} (white)`, ww.w, ww.h, BX + ww.w / 2, BY + SQ * 8 + ww.h / 2 + 8, g0, gOut), g0);
     const tt = ref(`title-${n}`);
     const title = image(L.text, `title-${n}`, g.def.title, tt.w, tt.h, W / 2, 205, g0, gOut);
+    const hasPhotos = !!art[`photo-b-${n}`] || !!art[`photo-w-${n}`];
+    const bannerLow = art[`photo-w-${n}`] ? BANNER_LOW_PHOTO : BANNER_LOW;
     {
       const t = new Track(title.transform);
       t.scale(g0, 1.5, 1.5, 'easeOut').scale(g0 + 8, 1);
       t.alpha(g0, 0, 'easeOut').alpha(g0 + 5, 1);
+      if (hasPhotos) {
+        // Shrink to the top left so the portrait above the board has room.
+        const fs = g0 + F(2) - 4;
+        t.scale(fs, 1, 1, 'easeInOut').scale(fs + 8, TITLE_SMALL);
+        t.pos(fs, W / 2, 205, 'easeInOut').pos(fs + 8, 370, 200);
+      }
       title.keyframes = t.build();
     }
+
+    // Player portraits hover beside the board, facing it: Black above, White below.
+    const portraits: Partial<Record<Side, Portrait>> = {};
+    for (const side of ['b', 'w'] as Side[]) {
+      const r = art[`photo-${side}-${n}`];
+      if (!r) continue;
+      const pw = (r.w * PORTRAIT_H) / r.h;
+      const x = PORTRAIT_RIGHT - pw / 2;
+      const y = side === 'b' ? BY + 16 - PORTRAIT_H / 2 : BY + SQ * 8 - 12 + PORTRAIT_H / 2;
+      const fIn = g0 + F(side === 'b' ? 2 : 2.5);
+      const who = side === 'w' ? g.def.white : g.def.black;
+      const o = image(L.players, `photo-${side}-${n}`, `${who} portrait`, pw, PORTRAIT_H, x, y, fIn, gOut);
+      const tr = new Track(o.transform);
+      tr.alpha(fIn, 0, 'easeOut').alpha(fIn + 5, 1);
+      tr.scale(fIn, 0.35, 0.35, 'easeOut').scale(fIn + 7, 1.08, 1.08, 'easeInOut').scale(fIn + 11, 1);
+      tr.pos(fIn, x + 150, y, 'easeOut').pos(fIn + 8, x, y);
+      tr.rot(fIn, 9, 'easeOut').rot(fIn + 9, 0);
+      portraits[side] = { o, tr, x, y, pw, fIn };
+      sound(fIn, 'whoosh', x, 0.3);
+    }
+    /** A burst of light behind a portrait (drawn under it); `hold` leaves a soft halo until the game ends. */
+    const portraitGlow = (p: Portrait, color: string, f: number, dur: number, name: string, hold = 0) => {
+      const end = hold ? gOut : f + dur;
+      const o = effect(L.players, `glow-${color}`, `${name} glow`, PORTRAIT_H * 1.5, PORTRAIT_H * 1.5, p.x, p.y, f, end, (t) => {
+        t.scale(f, 0.6, 0.6, 'easeOut').scale(f + dur, 1.25);
+        t.alpha(f, 0.95, 'easeIn').alpha(f + dur, hold);
+        if (hold && end > f + dur) t.alpha(end, hold);
+      });
+      L.players.objects.splice(L.players.objects.indexOf(o), 1);
+      L.players.objects.unshift(o);
+    };
+    const flinch = (p: Portrait, f: number, amp: number) => {
+      for (let j = 0; j < 6; j++) p.tr.rot(f + 1 + j, j % 2 ? -amp : amp);
+      p.tr.rot(f + 7, 0);
+    };
+    const pop = (p: Portrait, f: number, peak: number, end: number) => {
+      p.tr.scale(f, 1, 1, 'easeOut').scale(f + 5, peak, peak, 'easeInOut').scale(f + 12, end);
+    };
     flash(g0, n === 0 ? 0.55 : 0.95, 9, `Game ${n + 1} flash`);
     sound(g0, 'whoosh', W / 2, 0.9);
 
@@ -535,6 +601,9 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
           k.tr.rot(from + 6, k.rot);
         }
         if (!ply.mate) sound(from + 1, 'check', K.x, 0.6);
+        // The checked player flinches too.
+        const hit = portraits[ply.color === 'w' ? 'b' : 'w'];
+        if (hit && !ply.mate && from > hit.fIn + 11) flinch(hit, from, 4);
       }
 
       if (ply.brilliant) {
@@ -543,7 +612,7 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
         bt.scale(settle, 0, 0, 'easeOut').scale(settle + 5, 1.3, 1.3, 'easeInOut').scale(settle + 9, 1);
         badge.keyframes = bt.build();
         const bb = ref(`brilliant-${n}`);
-        const by = (B.y - focus.y) / focus.s + H / 2 < H / 2 ? BANNER_LOW : BANNER_HIGH;
+        const by = (B.y - focus.y) / focus.s + H / 2 < H / 2 ? bannerLow : BANNER_HIGH;
         const banner = image(L.text, `brilliant-${n}`, `${name}!! banner`, bb.w, bb.h, W / 2, by, impact, impact + F(2) + 4);
         const tb = new Track(banner.transform);
         tb.scale(impact, 2.3, 2.3, 'easeOut').scale(impact + 6, 1);
@@ -556,6 +625,11 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
         shake(impact, 20, 10);
         sound(settle + 1, 'chime', B.x, 0.9);
         markers.push({ id: uid('mk'), frame: impact, label: `${name}!!` });
+        const me = portraits[ply.color];
+        if (me) {
+          pop(me, impact, 1.16, 1);
+          portraitGlow(me, 'teal', impact, 18, `${name} player`);
+        }
       }
 
       if (ply.mate) {
@@ -575,10 +649,22 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
         sound(fall + 8, 'fall', K.x, 0.9);
         flash(impact, 0.55, 6, `${name} flash`);
         shake(impact, 18, 9);
+        // The winner lights up; the loser shakes and slumps as the king falls.
+        const win = portraits[ply.color];
+        const lose = portraits[ply.color === 'w' ? 'b' : 'w'];
+        if (win) {
+          pop(win, impact, 1.14, 1.04);
+          portraitGlow(win, 'gold', impact, 20, `${name} winner`, 0.45);
+        }
+        if (lose) {
+          flinch(lose, fall, 7);
+          lose.tr.rot(fall + 7, 0, 'easeOut').rot(fall + 15, 10);
+          lose.tr.pos(fall + 6, lose.x, lose.y, 'easeIn').pos(fall + 15, lose.x + 14, lose.y + 30);
+        }
         // CHECKMATE slams in, then everything freezes.
         const fs = F(g.slamBeat);
         const mb = ref(`mate-${n}`);
-        const my = (B.y - k.y) / 0.6 + H / 2 < H / 2 - SQ ? BANNER_LOW : BANNER_HIGH;
+        const my = (B.y - k.y) / 0.6 + H / 2 < H / 2 - SQ ? bannerLow : BANNER_HIGH;
         const banner = image(L.text, `mate-${n}`, `${name} banner`, mb.w, mb.h, W / 2, my, fs, gOut);
         const tb = new Track(banner.transform);
         tb.scale(fs, 2.6, 2.6, 'easeOut').scale(fs + 6, 1);
@@ -588,6 +674,8 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
         shake(fs, 16, 8);
         sound(fs, 'slam', W / 2, 1);
         const ff = F(g.freezeBeat);
+        // The winner leans in a little while everything else holds still.
+        if (win) win.tr.scale(Math.max(ff, impact + 12), 1.04, 1.04, 'easeInOut').scale(gOut, 1.1);
         const desat = rect(L.freeze, 'Freeze (gray)', W, H, W / 2, H / 2, '#808080', ff, gOut, 'saturation');
         fadeIn(desat, ff);
         const vig = image(L.freeze, 'vignette', 'Freeze vignette', W, H, W / 2, H / 2, ff, gOut);
@@ -608,6 +696,21 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
         }
       }
     });
+
+    // Portraits bob on the beat (in opposite steps) until the mating move starts.
+    const bobEnd = F(g.mateBeat) - moveFrames(plies[plies.length - 1]) - 2;
+    for (const side of ['b', 'w'] as Side[]) {
+      const p = portraits[side];
+      if (!p) continue;
+      for (let b = Math.ceil(g.startBeat); b < g.mateBeat; b++) {
+        const f = F(b);
+        if (f <= p.fIn + 11 || f >= bobEnd) continue;
+        const up = (b + (side === 'b' ? 0 : 1)) % 2 === 0;
+        p.tr.pos(f, p.x, p.y + (up ? -7 : 7), 'easeInOut');
+      }
+      if (bobEnd > p.fIn + 11) p.tr.pos(bobEnd, p.x, p.y);
+      p.o.keyframes = p.tr.build();
+    }
 
     tFrom.alpha(gOut, 1);
     hiFrom.keyframes = tFrom.build();
@@ -678,7 +781,8 @@ export function buildChessScene(plan: EditPlan, art: ArtMap): { scene: Scene; sf
   camera.keyframes = ct.build();
   L.camera.objects.push(camera);
 
-  const layers = [L.backdrop, L.board, L.squares, L.under, L.pieces, L.over, L.freeze, L.badges, L.text, L.flash, L.camera];
+  // Players sit above the frozen, grayed board so the winner keeps their glow.
+  const layers = [L.backdrop, L.board, L.squares, L.under, L.pieces, L.over, L.freeze, L.players, L.badges, L.text, L.flash, L.camera];
   return {
     scene: {
       width: W,

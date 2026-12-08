@@ -5,6 +5,7 @@ import { Segmented } from '@/components/ui/kit';
 import type { ProjectDoc } from '@/model/types';
 import { exportGif, exportMp4, exportPngFrame, exportPngSequence, mp4Available } from '@/render/export';
 import { exportBackup } from '@/storage/backup';
+import { addAsset } from '@/storage/repo';
 import { saveBlob, safeFileName } from '@/lib/download';
 import { formatBytes } from '@/lib/time';
 
@@ -22,6 +23,9 @@ export default function ExportDialog(props: {
   const [scale, setScale] = useState(1);
   const [useRange, setUseRange] = useState(!!props.range);
   const [progress, setProgress] = useState<number | null>(null);
+  // Finished videos are also kept in the Asset Library (Clips), so they can be found in the app.
+  const [keepCopy, setKeepCopy] = useState(true);
+  const canKeep = format === 'mp4' || format === 'gif';
   const abort = useRef<AbortController | null>(null);
   const r = useRange && props.range ? props.range : { start: 0, end: doc.durationFrames - 1 };
   const frames = r.end - r.start + 1;
@@ -55,7 +59,16 @@ export default function ExportDialog(props: {
         file = `${name}.rippey.zip`;
       }
       saveBlob(blob, file);
-      toast(`Exported ${file} · ${formatBytes(blob.size)}`);
+      let kept = false;
+      if (canKeep && keepCopy) {
+        try {
+          await addAsset(blob, file, { category: 'clips', tags: ['export', ...doc.tags], name: `${doc.name} (export)` });
+          kept = true;
+        } catch {
+          toast('Saved the file, but could not keep a copy in Assets', 'error');
+        }
+      }
+      toast(`Exported ${file} · ${formatBytes(blob.size)}${kept ? ' · copy in Assets → Clips' : ''}`);
       props.onClose();
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toast((e as Error).message || 'Export failed', 'error');
@@ -137,6 +150,12 @@ export default function ExportDialog(props: {
             ? `Frame ${props.frame} · ${Math.round(doc.width * scale)}×${Math.round(doc.height * scale)}`
             : `${frames} frames · ${(frames / doc.fps).toFixed(2)}s · ${doc.fps} fps · ${outW}×${outH}`}
       </div>
+      {canKeep && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 12.5, cursor: busy ? 'default' : 'pointer' }}>
+          <input type="checkbox" checked={keepCopy} disabled={busy} onChange={(e) => setKeepCopy(e.target.checked)} />
+          Keep a copy in Assets → Clips
+        </label>
+      )}
       {format === 'mp4' && !mp4Available() && (
         <div className="soon-box" style={{ marginTop: 10 }}>
           This browser can't encode video. Use Chrome or Edge.

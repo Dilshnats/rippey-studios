@@ -59,6 +59,44 @@ describe('chess scene', () => {
     }
   });
 
+  it('floats both players beside the board, facing it, and slumps the loser at mate', () => {
+    const players = scene.layers.find((l) => l.name === 'Players')!.objects as ImageObject[];
+    plan.games.forEach((g) => {
+      const portraits = players.filter((o) => o.name.endsWith(' portrait') && isVisibleAt(o, beatFrame(g.startBeat + 6)));
+      expect(portraits.map((o) => o.name).sort()).toEqual([`${g.def.black} portrait`, `${g.def.white} portrait`].sort());
+      const black = portraits.find((o) => o.name === `${g.def.black} portrait`)!;
+      const white = portraits.find((o) => o.name === `${g.def.white} portrait`)!;
+      const mid = beatFrame(g.startBeat + 6);
+      // Black hovers above the board, White below; neither covers a square.
+      expect(transformAt(black, mid).y + black.height / 2).toBeLessThanOrEqual(sq('a8').y - 60 + 48);
+      expect(transformAt(white, mid).y - white.height / 2).toBeGreaterThanOrEqual(sq('a1').y + 60 - 48);
+      // Both stay clear of the buttons phone apps draw down the right edge.
+      for (const p of portraits) expect(transformAt(p, mid).x + p.width / 2).toBeLessThanOrEqual(980);
+      // At the freeze the loser has dropped and tilted; the winner glows.
+      const f = beatFrame(g.freezeBeat);
+      const lastPly = g.plies[g.plies.length - 1];
+      const loser = lastPly.color === 'w' ? black : white;
+      const winner = lastPly.color === 'w' ? white : black;
+      expect(transformAt(loser, f).rotation).toBeGreaterThan(5);
+      expect(transformAt(winner, f + 10).scaleX).toBeGreaterThan(1);
+      expect(players.some((o) => o.name.endsWith('winner glow') && isVisibleAt(o, f + 10) && transformAt(o, f + 10).opacity > 0.3)).toBe(true);
+      // Big banners under the board stop above White's face (real banner text reaches ~120 px below its middle).
+      const whiteTop = transformAt(white, mid).y - white.height / 2;
+      const banners = scene.layers.find((l) => l.name === 'Text')!.objects.filter((o) => o.name.endsWith(' banner') && o.inFrame! >= beatFrame(g.startBeat) && o.inFrame! < beatFrame(g.endBeat));
+      expect(banners.length).toBe(2);
+      for (const b of banners) if (b.transform.y > 960) expect(b.transform.y + 120).toBeLessThanOrEqual(whiteTop + 20);
+    });
+  });
+
+  it('pins the players to the screen above the frozen board', () => {
+    const names = scene.layers.map((l) => l.name);
+    const players = scene.layers.find((l) => l.name === 'Players')!;
+    expect(players.screen).toBe(true);
+    expect(names.indexOf('Players')).toBeGreaterThan(names.indexOf('Pieces'));
+    expect(names.indexOf('Players')).toBeGreaterThan(names.indexOf('Freeze'));
+    expect(names.indexOf('Players')).toBeLessThan(names.indexOf('Text'));
+  });
+
   it('has one camera on top and screen layers for titles', () => {
     const cams = objects.filter((o) => o.type === 'camera');
     expect(cams).toHaveLength(1);
