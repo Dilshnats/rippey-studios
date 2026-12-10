@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import {
   Clapperboard,
+  Film,
   FolderKanban,
   GraduationCap,
   Images,
@@ -18,6 +19,7 @@ import StudioPage from '@/pages/studio/StudioPage';
 import CharactersPage from '@/pages/characters/CharactersPage';
 import AssetsPage from '@/pages/assets/AssetsPage';
 import StoryboardsPage from '@/pages/storyboards/StoryboardsPage';
+import ProductionsPage from '@/pages/productions/ProductionsPage';
 import AcademyPage from '@/pages/academy/AcademyPage';
 import MarketingPage from '@/pages/marketing/MarketingPage';
 import SettingsPage from '@/pages/settings/SettingsPage';
@@ -28,6 +30,7 @@ const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: '/characters', label: 'Characters', icon: Users },
   { to: '/assets', label: 'Asset Library', icon: Images },
   { to: '/storyboards', label: 'Storyboards', icon: Clapperboard },
+  { to: '/productions', label: 'Productions', icon: Film },
   { to: '/academy', label: 'Academy', icon: GraduationCap },
   { to: '/marketing', label: 'Marketing', icon: Megaphone },
 ];
@@ -76,6 +79,8 @@ export default function App() {
               <Route path="/assets" element={<AssetsPage />} />
               <Route path="/storyboards" element={<StoryboardsPage />} />
               <Route path="/storyboards/:storyboardId" element={<StoryboardsPage />} />
+              <Route path="/productions" element={<ProductionsPage />} />
+              <Route path="/productions/:name" element={<ProductionsPage />} />
               <Route path="/academy" element={<AcademyPage />} />
               <Route path="/academy/:topicId" element={<AcademyPage />} />
               <Route path="/marketing" element={<MarketingPage />} />
