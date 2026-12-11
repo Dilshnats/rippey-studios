@@ -10,6 +10,7 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | Blender 5.x | `RIPPEY_STUDIO_HOME/tools/blender*/blender.exe` |
 | Python 3.12 | `pip install chess numpy opencv-python-headless pillow` |
 | ComfyUI (portable) + Wan 2.1 VACE 1.3B, only for `genvideo/` | `RIPPEY_STUDIO_HOME/tools/comfyui`; model files in `RIPPEY_STUDIO_HOME/models` via ComfyUI's `extra_model_paths.yaml`; server at `RIPPEY_COMFY_URL` (default `http://127.0.0.1:8188`), started with `--input-directory RIPPEY_STUDIO_HOME/comfy/input --output-directory RIPPEY_STUDIO_HOME/comfy/output` |
+| Or a rented GPU (Wan 2.1 VACE 14B), only for `genvideo/` | A Runpod pod from `genvideo/runpod_gpu.py` (see "Remote GPU" below); `RUNPOD_API_KEY` in the environment, never in the repo |
 
 ## Tools
 
@@ -28,7 +29,8 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | `blender/still.py` | One still from a saved `chess_scene.py` scene; `--hide oobie_,brain_` leaves the characters out. |
 | `genvideo/gray_guide.py` | A gray guide for `fix_keyframe.py`: that still in grayscale, toned to the original frame. Unlike depth it shows which pieces are black (with depth alone, tests E1 and E2 showed Black's c5 pawn as a white one). |
 | `genvideo/fix_keyframe.py PRODUCTION SHOT FRAME --guide G --mask M` | Corrects a keyframe from `keyframes.py`: repaints only the mask's white part with Wan VACE so it matches the guide (best: a gray guide of the right position from the matched camera) and keeps every other pixel of the original. About 1.5 minutes a frame. Writes `keyframes/SHOT/fixed/`, so the Productions page shows the corrected frame. |
-| `genvideo/comfy_vace.py JOB.json` | Runs a Wan VACE job on the local ComfyUI (control video + reference still + prompt) and writes `JOB.result.json` (time, frames, settings). `--check` shows the GPU and whether the model files are in place. |
+| `genvideo/comfy_vace.py JOB.json` | Runs a Wan VACE job on ComfyUI (control video + reference still + prompt) and writes `JOB.result.json` (time, frames, settings). `--check [JOB.json]` shows the GPU and whether the (job's) model files are in place. When `RIPPEY_COMFY_URL` is not this PC, it uploads the job's input files first and downloads the frames into `comfy/output` after, under the same names as a local run (it never overwrites a frame; `--fetch JOB.result.json` downloads again). |
+| `genvideo/runpod_gpu.py status\|rent\|models\|delete` | A rented GPU on Runpod: `status` (pods, $/hour, spend so far), `rent --price P` (an A40 48 GB with Runpod's official ComfyUI template; refuses unless P is the live price), `models POD` (Wan VACE 14B, its text encoder and VAE onto the pod, checked against their SHA-256), `delete POD` (all its billing stops). |
 | `genvideo/compare_gen.py` | Original next to the generated shot: `compare.mp4` (same timing) and `compare.jpg` (original, guide, result at five times). `--also` adds an earlier try as a middle column. |
 | `sfx.py chess TIMING.json OUT.wav` | Synthesised sound (no samples): room tone, wooden piece lifts and landings in time with a render (with hands: at each grab), the slap's clatter. |
 | `assemble.py PRODUCTION CUT.json [--register]` | Builds a new cut from a list of pieces: original shots, mouth-fixed shots (fixed frames replace the original ones, exactly matched), renders. Every frame at full quality, room tone and piece sounds, a fade-out; writes the MP4, a timeline and thumbnails, and adds the cut to `production.json`. |
@@ -63,6 +65,21 @@ python genvideo/prep_inputs.py control DEPTH COMFY_INPUT/guide.mp4 --frames 53 -
 python genvideo/comfy_vace.py job.json        # {..., "control_video": "guide.mp4", "control_mask": "guide_mask.mp4"}
 ```
 
+### Remote GPU
+
+The 14B model doesn't fit this PC, so it runs on a rented GPU. A pod bills from the moment it is created until it
+is deleted (a stopped pod still bills its disk): rent only after the owner says yes to the price, and delete it as
+soon as the frames are home. Its ComfyUI address is public and has no password, so it never goes in the repo.
+
+```sh
+python genvideo/runpod_gpu.py rent --price 0.59          # A40 48 GB, Secure Cloud; prints POD and its ComfyUI address
+python genvideo/runpod_gpu.py models POD                  # ~42 GB onto the pod in a few minutes
+RIPPEY_COMFY_URL=https://POD-8188.proxy.runpod.net python genvideo/comfy_vace.py job.json   # job: "unet": "wan2.1_vace_14B_fp16.safetensors"
+python genvideo/runpod_gpu.py delete POD                  # billing stops
+```
+
+With the dev server started under the same `RIPPEY_COMFY_URL`, the studio's Settings panel shows the rented GPU.
+
 The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal and AO maps are used.
 
 ## Not here yet
@@ -70,4 +87,4 @@ The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal
 - The hands are simple shapes, not full characters: the one-finger scratch and the Brain's last look still need 3D Oobie and Brain models.
 - Boards seen behind the characters in original shots still show the original (wrong) positions.
 - Music: the original score can't follow the new cut; cuts get room tone and piece sounds only.
-- Local AI video (Wan VACE 1.3B) runs, but one 3-second try at 832x480 takes 70-77 minutes on a GTX 1660 Ti, and it doesn't match the original's look yet: test E1 kept the board, the move and the camera but made Oobie orange and thin; E2 (Oobie's guide reshaped) got his skin, body and background close, but his fingers turn into a claw during the grab and the light is plainer than the original's. Paid or cloud models are not connected.
+- Local AI video (Wan VACE 1.3B) runs, but one 3-second try at 832x480 takes 70-77 minutes on a GTX 1660 Ti, and it doesn't match the original's look yet: test E1 kept the board, the move and the camera but made Oobie orange and thin; E2 (Oobie's guide reshaped) got his skin, body and background close, but his fingers turn into a claw during the grab and the light is plainer than the original's. The bigger 14B model runs on a rented GPU instead (see "Remote GPU"): test E6 took 8 minutes on an A40 at $0.59 an hour and kept the knight in Oobie's fingers through the whole carry, but the skin is still softer than the original's.

@@ -1,10 +1,13 @@
-"""Run a Wan 2.1 VACE job on a local ComfyUI server (free; runs on this PC's GPU).
+"""Run a Wan 2.1 VACE job on a ComfyUI server: the local one on this PC, or a remote one (a rented GPU).
 
     python comfy_vace.py JOB.json      queue the job, wait for it, write JOB.result.json next to it
-    python comfy_vace.py --check       is ComfyUI up, which GPU, are the model files in place
+    python comfy_vace.py --check [JOB.json]         is ComfyUI up, which GPU, are the (job's) model files in place
+    python comfy_vace.py --fetch JOB.result.json    download a finished remote job's frames again
 
-ComfyUI's address comes from RIPPEY_COMFY_URL (default http://127.0.0.1:8188). Nothing here downloads anything:
-the model files (defaults below) must already be in ComfyUI's model folders.
+ComfyUI's address comes from RIPPEY_COMFY_URL (default http://127.0.0.1:8188). Any other host counts as remote:
+the job's input files are uploaded from the studio's input folder first, and the finished frames are downloaded
+into the studio's output folder (same names as a local run; an existing file is never overwritten). Nothing here
+downloads models: the model files (defaults below) must already be in the server's model folders.
 
 JOB.json keys:
   prompt, negative?                 text (the default negative bans mouths, teeth and lips)
@@ -26,11 +29,15 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
 URL = os.environ.get("RIPPEY_COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+REMOTE = urllib.parse.urlparse(URL).hostname not in ("127.0.0.1", "localhost", "::1")
+INPUT_KEYS = ("control_video", "control_mask", "reference_image")
+UA = {"User-Agent": "rippey-studios/1.0"}  # Runpod's proxy (Cloudflare) refuses Python's default one (error 1010)
 # The folders the studio's ComfyUI start script gives the server (--input-directory, --output-directory)
 COMFY_DIR = Path(os.environ.get("RIPPEY_STUDIO_HOME", Path.home() / "RippeyStudio")) / "comfy"
 INPUT_DIR, OUTPUT_DIR = COMFY_DIR / "input", COMFY_DIR / "output"
@@ -95,7 +102,7 @@ def frames(wf, key, file):
 
 def call(path, data=None, timeout=60):
     req = urllib.request.Request(URL + path, data=None if data is None else json.dumps(data).encode(),
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **UA})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.load(r)
@@ -104,17 +111,56 @@ def call(path, data=None, timeout=60):
         raise
 
 
-def check():
+def upload(path):
+    """Copy one input file into a remote ComfyUI's input folder (its /upload/image route takes videos too)."""
+    boundary = uuid.uuid4().hex
+    body = b"".join([
+        f'--{boundary}\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n'.encode(),
+        f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{path.name}"\r\n'
+        "Content-Type: application/octet-stream\r\n\r\n".encode(),
+        path.read_bytes(),
+        f"\r\n--{boundary}--\r\n".encode()])
+    req = urllib.request.Request(URL + "/upload/image", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}", **UA})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        got = json.load(r)
+    if got.get("name") != path.name or got.get("subfolder"):
+        raise SystemExit(f"upload of {path.name} was stored as {got}")
+    print(f"uploaded {path.name} ({path.stat().st_size // 1024} KB)", flush=True)
+
+
+def download(frames, resume=False):
+    """Fetch a remote job's frames into the studio's output folder, under the same names a local run would use.
+    resume=True (--fetch) skips frames already here instead of refusing; nothing is ever overwritten."""
+    dests = [OUTPUT_DIR / f for f in frames]
+    clash = [str(d) for d in dests if d.exists()]
+    if clash and not resume:
+        raise SystemExit(f"not overwriting {len(clash)} existing frame(s), e.g. {clash[0]}; use a new prefix")
+    for f, dest in zip(frames, dests):
+        if dest.exists():
+            continue
+        sub, _, name = f.rpartition("/")
+        q = urllib.parse.urlencode({"filename": name, "subfolder": sub, "type": "output"})
+        with urllib.request.urlopen(urllib.request.Request(f"{URL}/view?{q}", headers=UA), timeout=300) as r:
+            data = r.read()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    print(f"downloaded {len(frames)} frames into {dests[0].parent}" if frames else "no frames to download", flush=True)
+
+
+def check(job_path=None):
+    job = json.loads(Path(job_path).read_text(encoding="utf-8")) if job_path else {}
     try:
-        st = call("/system_stats", timeout=5)
+        st = call("/system_stats", timeout=15 if REMOTE else 5)
     except (urllib.error.URLError, OSError) as e:
         print(f"ComfyUI is not running at {URL} ({e})")
         return 1
     dev = (st.get("devices") or [{}])[0]
-    print(f"ComfyUI {st.get('system', {}).get('comfyui_version', '?')} at {URL}")
+    print(f"ComfyUI {st.get('system', {}).get('comfyui_version', '?')} at {URL}{' (remote)' if REMOTE else ''}")
     print(f"GPU {dev.get('name', '?')}: {dev.get('vram_free', 0) / 2**30:.1f} of {dev.get('vram_total', 0) / 2**30:.1f} GiB free")
     missing = 0
-    for folder, name in MODELS.values():
+    for key, (folder, default) in MODELS.items():
+        name = job.get(key, default)
         have = name in call(f"/models/{folder}", timeout=10)
         missing += not have
         print(f"  {'ok     ' if have else 'MISSING'} {folder}/{name}")
@@ -124,14 +170,30 @@ def check():
 def run(job_path):
     job_path = Path(job_path)
     job = json.loads(job_path.read_text(encoding="utf-8"))
+    if REMOTE:
+        prefix = OUTPUT_DIR / job["prefix"]
+        if list(prefix.parent.glob(prefix.name + "_*")):
+            raise SystemExit(f"frames named {job['prefix']}_* already exist in {prefix.parent}; use a new prefix")
+        for key in INPUT_KEYS:
+            if job.get(key):
+                upload(INPUT_DIR / job[key])
     r = call("/prompt", {"prompt": build(job), "client_id": str(uuid.uuid4())})
     pid = r["prompt_id"]
     started = time.strftime("%Y-%m-%dT%H:%M:%S")
     print("queued", pid, flush=True)
     t0 = time.time()
+    fails = 0
     while True:
         time.sleep(5)
-        h = call(f"/history/{pid}")
+        try:
+            h = call(f"/history/{pid}")
+            fails = 0
+        except (urllib.error.URLError, OSError, ValueError) as e:  # a remote proxy can drop a poll; the job runs on
+            fails += 1
+            print("poll failed, retrying:", e, flush=True)
+            if fails >= 60:
+                raise SystemExit(f"ComfyUI at {URL} has not answered for 5 minutes; job {pid} may still be running")
+            continue
         if pid in h:
             break
     item = h[pid]
@@ -141,8 +203,12 @@ def run(job_path):
     errors = [m[1] for m in st.get("messages", []) if m[0] in ("execution_error", "execution_interrupted")]
     result = {"prompt_id": pid, "status": st.get("status_str"), "started": started,
               "seconds": round(time.time() - t0), "frames": frames, "errors": errors, "job": job}
+    if REMOTE:
+        result["server"] = "remote"
     out = job_path.with_name(job_path.stem + ".result.json")
     out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    if REMOTE and frames:
+        download(frames)  # if this fails, `comfy_vace.py --fetch JOB.result.json` tries again
     print(f"status {result['status']} in {result['seconds']} s, {len(frames)} frames -> {out}", flush=True)
     for e in errors:
         print("ERROR:", json.dumps(e)[:2000])
@@ -150,6 +216,11 @@ def run(job_path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch":
+        download(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))["frames"], resume=True)
+        sys.exit(0)
+    if len(sys.argv) == 3 and sys.argv[1] == "--check":
+        sys.exit(check(sys.argv[2]))
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     sys.exit(check() if sys.argv[1] == "--check" else run(sys.argv[1]))
