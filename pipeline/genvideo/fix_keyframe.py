@@ -2,7 +2,7 @@
 accurate guide, such as a depth pass of the right chess position, and keep every other pixel of the original.
 
     python fix_keyframe.py PRODUCTION SHOT FRAME --guide GUIDE.png --mask MASK.png [--roll DEG] [--depth-top N]
-                           [--prompt TEXT] [--negative TEXT] [--size WxH] [--steps 20] [--cfg 3.5] [--seed 42]
+                           [--prompt TEXT] [--negative TEXT] [--size WxH] [--steps 20] [--cfg 3.0] [--seed 42]
                            [--feather 6]
 
 FRAME is a keyframe's frame number in keyframes/SHOT/keyframes.json (keyframes.py makes them). MASK is white where to
@@ -35,8 +35,13 @@ from keyframes import sheet  # noqa: E402
 from prep_inputs import fit, roll  # noqa: E402
 from rs_tools import production  # noqa: E402
 
-PROMPT = ("Cinematic 3D animated film still, soft warm light, shallow depth of field. Classic Staunton chess pieces "
-          "in light and dark wood on a wooden chess board on a round wooden table, dark brown background.")
+# Name the colours plainly: "dark brown wood" made the black pieces maroon in the first S05 fix
+PROMPT = ("Cinematic 3D animated film still, soft warm light, muted natural colors, shallow depth of field. A wooden "
+          "chess set: the white pieces are pale cream maple wood, the black pieces are glossy black ebony. Wooden "
+          "chess board with light maple and dark walnut squares, plain dark brown background.")
+NEGATIVE = ("red, maroon, purple, yellow, orange pieces, saturated colors, overexposed, blurry details, subtitles, "
+            "text, watermark, painting, worst quality, low quality, JPEG compression artifacts, deformed, mutated, "
+            "disfigured, messy background")
 
 
 def guide_image(path, top, deg, size):
@@ -82,10 +87,10 @@ def main():
     ap.add_argument("--roll", type=float, default=0.0)
     ap.add_argument("--depth-top", type=float, default=0.0)
     ap.add_argument("--prompt", default=PROMPT)
-    ap.add_argument("--negative")
+    ap.add_argument("--negative", default=NEGATIVE)
     ap.add_argument("--size", default="")
     ap.add_argument("--steps", type=int, default=20)
-    ap.add_argument("--cfg", type=float, default=3.5)
+    ap.add_argument("--cfg", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--feather", type=int, default=6)
     a = ap.parse_args()
@@ -114,9 +119,7 @@ def main():
     shutil.copyfile(work / "mask.png", comfy_vace.INPUT_DIR / f"{tag}_mask.png")
     job = {"prompt": a.prompt, "width": W, "height": H, "length": 1, "steps": a.steps, "cfg": a.cfg, "shift": 8.0,
            "seed": a.seed, "strength": 1.0, "control_video": f"{tag}_control.png",
-           "control_mask": f"{tag}_mask.png", "prefix": f"keyframes/{tag}"}
-    if a.negative:
-        job["negative"] = a.negative
+           "control_mask": f"{tag}_mask.png", "prefix": f"keyframes/{tag}", "negative": a.negative}
     (work / "job.json").write_text(json.dumps(job, indent=1) + "\n", encoding="utf-8")
     if comfy_vace.run(work / "job.json"):
         raise SystemExit(f"the repaint failed: see {work / 'job.result.json'}")

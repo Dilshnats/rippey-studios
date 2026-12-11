@@ -26,10 +26,10 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | `blender/depth_pass.py` | A depth guide (near = white) from a saved `chess_scene.py` scene: every frame, same camera and timing, no blur. `--hide oobie_,brain_` leaves the characters out, for repainting only the board around a character kept from the footage. |
 | `genvideo/prep_inputs.py` | Turns guide frames into a control video at Wan's 16 fps and size (`--roll` adds the footage camera's roll), and crops a reference still to match. `--lock-first KEYFRAME.png` makes the run start on that exact picture and the guide steer the motion after it (also writes the mask video). |
 | `blender/still.py` | One still from a saved `chess_scene.py` scene; `--hide oobie_,brain_` leaves the characters out. |
-| `genvideo/gray_guide.py` | A gray guide for `fix_keyframe.py`: that still in grayscale, toned to the original frame. Unlike depth it shows which pieces are black (with depth alone, tests E1 and E2 showed Black's e5 pawn as a white one). |
+| `genvideo/gray_guide.py` | A gray guide for `fix_keyframe.py`: that still in grayscale, toned to the original frame. Unlike depth it shows which pieces are black (with depth alone, tests E1 and E2 showed Black's c5 pawn as a white one). |
 | `genvideo/fix_keyframe.py PRODUCTION SHOT FRAME --guide G --mask M` | Corrects a keyframe from `keyframes.py`: repaints only the mask's white part with Wan VACE so it matches the guide (best: a gray guide of the right position from the matched camera) and keeps every other pixel of the original. About 1.5 minutes a frame. Writes `keyframes/SHOT/fixed/`, so the Productions page shows the corrected frame. |
 | `genvideo/comfy_vace.py JOB.json` | Runs a Wan VACE job on the local ComfyUI (control video + reference still + prompt) and writes `JOB.result.json` (time, frames, settings). `--check` shows the GPU and whether the model files are in place. |
-| `genvideo/compare_gen.py` | Original next to the generated shot: `compare.mp4` (same timing) and `compare.jpg` (original, guide, result at five times). |
+| `genvideo/compare_gen.py` | Original next to the generated shot: `compare.mp4` (same timing) and `compare.jpg` (original, guide, result at five times). `--also` adds an earlier try as a middle column. |
 | `sfx.py chess TIMING.json OUT.wav` | Synthesised sound (no samples): room tone, wooden piece lifts and landings in time with a render (with hands: at each grab), the slap's clatter. |
 | `assemble.py PRODUCTION CUT.json [--register]` | Builds a new cut from a list of pieces: original shots, mouth-fixed shots (fixed frames replace the original ones, exactly matched), renders. Every frame at full quality, room tone and piece sounds, a fade-out; writes the MP4, a timeline and thumbnails, and adds the cut to `production.json`. |
 
@@ -58,7 +58,7 @@ python keyframes.py oobie-vs-brain S05
 blender -b OUTDIR/scene.blend -P blender/depth_pass.py -- --out BOARD --start 1 --end 1 --hide oobie_,brain_
 blender -b OUTDIR/scene.blend -P blender/still.py -- --out board.png --frame 1 --hide oobie_,brain_
 python genvideo/gray_guide.py board.png BOARD/0001.png PRODUCTION/keyframes/S05/f00346.png gray.png --roll 1.19
-python genvideo/fix_keyframe.py oobie-vs-brain S05 346 --guide gray.png --mask MASK.png --roll 1.19 --prompt "... the white pieces are pale cream maple wood, the black pieces are glossy black ebony ..."
+python genvideo/fix_keyframe.py oobie-vs-brain S05 346 --guide gray.png --mask MASK.png --roll 1.19   # the default prompt names the pieces' colours
 python genvideo/prep_inputs.py control DEPTH COMFY_INPUT/guide.mp4 --frames 53 --roll 1.19 --lock-first PRODUCTION/keyframes/S05/fixed/f00346.png
 python genvideo/comfy_vace.py job.json        # {..., "control_video": "guide.mp4", "control_mask": "guide_mask.mp4"}
 ```
