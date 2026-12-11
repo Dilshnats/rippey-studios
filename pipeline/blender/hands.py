@@ -10,7 +10,9 @@ bake() keys every frame, so a piece only moves while fingers hold it. A capture 
 to the capturer's side of the table; castling moves the king, then the rook.
 
 Shot JSON: "hands": {"pace": 1.0, "hold": 0.35} (pace > 1 = quicker hands; hold = seconds a move rests before the
-other hand starts), per-ply {"hold": s, "pace": p} in "plies". Placement: "restW"/"restB" (where each hand waits),
+other hand starts), per-ply {"hold": s, "pace": p, "rest": [x, y, z], "restYaw": deg} in "plies" (rest/restYaw: where
+the moving hand waits after that ply and from then on, e.g. lower once the camera has pushed in). Placement:
+"restW"/"restB" (where each hand waits),
 "backW"/"backB" (where each arm goes off camera), "yawW"/"yawB" (which way each hand faces, degrees). Oobie's shape:
 "oobieScale" (whole character size), "oobieWristDir" (direction the body leaves the head-hand), "oobieLift" and
 "oobieArch" (how high the body arches), "oobieRest" (finger bends while waiting, e.g. [-110, -15, -10]),
@@ -327,6 +329,7 @@ def plan(states, shot, objs, rigs, start_pos, grave_spot):
     a, b = shot["fromPly"], shot["toPly"]
     base_yaw = {"w": cfg.get("yawW", 0.0), "b": cfg.get("yawB", 180.0)}
     rest = {"w": Vector(cfg.get("restW", (0.03, -0.33, 0.20))), "b": Vector(cfg.get("restB", (-0.02, 0.35, 0.13)))}
+    rest_yaw = dict(base_yaw)
     high = {"w": cfg.get("oobieApproach", 0.10), "b": 0.05}       # how far above a piece each hand comes in
     dims = {}
     for pid, o in objs.items():
@@ -378,7 +381,10 @@ def plan(states, shot, objs, rigs, start_pos, grave_spot):
             tr.go(k * 0.11, root_for(dst, y_dst, high[c] * 0.6), y_dst, opened)
             pos[pid] = dst
         land = next(e["set"] for e in ev if e["role"] == "move")
-        tr.go(k * (0.28 + 0.40 * (rest[c] - tr.loc).length), rest[c], base_yaw[c], rig.poses["rest"])
+        if "rest" in spec:                      # this hand waits somewhere new from now on
+            rest[c] = Vector(spec["rest"])
+        rest_yaw[c] = spec.get("restYaw", rest_yaw[c])
+        tr.go(k * (0.28 + 0.40 * (rest[c] - tr.loc).length), rest[c], rest_yaw[c], rig.poses["rest"])
         events.append({"ply": p["ply"], "grabs": ev})
         timeline.append((p, start, land - start, hold))
         settled = max(e["set"] for e in ev)
