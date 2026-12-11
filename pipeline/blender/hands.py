@@ -15,7 +15,13 @@ other hand starts), per-ply {"hold": s, "pace": p} in "plies". Placement: "restW
 "oobieScale" (whole character size), "oobieWristDir" (direction the body leaves the head-hand), "oobieLift" and
 "oobieArch" (how high the body arches), "oobieRest" (finger bends while waiting, e.g. [-110, -15, -10]),
 "oobieSplay" (sideways spread of the four fingers while waiting, e.g. [14, 5, -5, -14] fans them out),
-"oobieGripBase" (pinching fingers' base bend: -160 reaches straight down, -135 reaches forward so the head stays lower).
+"oobieGripBase" (pinching fingers' base bend: -160 reaches straight down, -135 reaches forward so the head stays lower),
+"oobieHandLength"/"oobieHandWidth" (stretch the head-hand along/across; 1 = as built) and "oobieHandPitch" (degrees the
+head-hand tips down toward the knuckles, as in the original film's Oobie), "oobieFingerLength" (1 = as built; the
+original film's fingers are short and fat, about 0.55), "oobieBodyWidth" (forearm-body thickness, 1 = as built),
+"oobieApproach" (metres above a piece his fingers come in before they close on it; lower keeps his head lower,
+default 0.10), "oobieWatch" (degrees he turns his head toward the Brain's hand while waiting, default 16; 0 holds him
+still).
 With a "slap" in the shot, Oobie winds up and sweeps his head-hand and forearm across the board along the slap path
 (his forearm lies low across the board, its front edge on the unseen physics paddle that knocks the pieces), and the
 Brain's hand flinches back. "handOffset": [x, y, z] in the slap moves the head-hand relative to the paddle.
@@ -177,19 +183,29 @@ OOBIE_FINGER_R = 0.0165
 OOBIE_X = (-0.0555, -0.0185, 0.0185, 0.0555)
 
 
-def build_oobie(skin, eye_white, eye_black, back, k=1.0):
-    """k scales the whole character (head-hand, fingers, eyes, body); grips and moves adapt to it."""
+def build_oobie(skin, eye_white, eye_black, back, k=1.0, length=1.0, width=1.0, pitch=0.0, fingers=1.0, body=1.0):
+    """k scales the whole character (head-hand, fingers, eyes, body); grips and moves adapt to it. length and width
+    stretch the head-hand (the back of the hand) along and across, and pitch tips it down toward the knuckles
+    (degrees); the eyes keep their size and spacing. fingers scales the fingers' length (not their thickness), body
+    the forearm-body's thickness."""
     r = Rig("oobie")
-    ellipsoid("oobie_head", (0.082 * k, 0.070 * k, 0.044 * k), skin, parent=r.root)
+    tilt = Matrix.Rotation(math.radians(-pitch), 3, "X")          # pitch > 0: knuckles down, wrist up
+
+    def at(x, y, z):
+        return tuple(tilt @ Vector((x * k, y * k * length, z * k)))
+
+    head = ellipsoid("oobie_head", (0.082 * k * width, 0.070 * k * length, 0.044 * k), skin, parent=r.root)
+    head.rotation_euler = (math.radians(-pitch), 0, 0)
     for i, x in enumerate(OOBIE_X):
-        r.finger(i, (x * k, 0.044 * k, -0.012 * k), OOBIE_FINGER_R * k, (0.046 * k, 0.036 * k, 0.030 * k), skin)
+        r.finger(i, at(x * width, 0.044, -0.012), OOBIE_FINGER_R * k,
+                 tuple(L * k * fingers for L in (0.046, 0.036, 0.030)), skin)
     for sx in (-1, 1):
         eye = ellipsoid(f"oobie_eye_{sx}", (0.026 * k, 0.025 * k, 0.026 * k), eye_white, parent=r.root,
-                        loc=(sx * 0.029 * k, -0.016 * k, 0.050 * k))
+                        loc=at(sx * 0.029, -0.016, 0.050))
         ellipsoid(f"oobie_pupil_{sx}", (0.0105 * k, 0.0055 * k, 0.0105 * k), eye_black, parent=eye,
                   loc=(-sx * 0.003 * k, 0.0215 * k, 0.003 * k))
-    r.arm = tube("oobie_body", 0.054 * k, skin, taper=(0.92, 1.0, 1.05))
-    r.wrist, r.wrist_dir, r.back, r.lift = Vector((0, -0.035 * k, 0.004 * k)), Vector((0, -1, 0.75)), back, 0.13 * k
+    r.arm = tube("oobie_body", 0.054 * k * body, skin, taper=(0.92, 1.0, 1.05))
+    r.wrist, r.wrist_dir, r.back, r.lift = Vector(at(0, -0.035, 0.004)), Vector((0, -1, 0.75)), back, 0.13 * k
     r.poses["rest"] = [[(-128, 0, 0), (-22, 0, 0), (-18, 0, 0)]] * 4
     r.poses["flat"] = [[(-96, 0, 0), (-12, 0, 0), (-8, 0, 0)]] * 4          # fingers straight out, for the slap
     tuck = [(-78, 0, 0), (-72, 0, 0)]
@@ -311,7 +327,7 @@ def plan(states, shot, objs, rigs, start_pos, grave_spot):
     a, b = shot["fromPly"], shot["toPly"]
     base_yaw = {"w": cfg.get("yawW", 0.0), "b": cfg.get("yawB", 180.0)}
     rest = {"w": Vector(cfg.get("restW", (0.03, -0.33, 0.20))), "b": Vector(cfg.get("restB", (-0.02, 0.35, 0.13)))}
-    high = {"w": 0.10, "b": 0.05}
+    high = {"w": cfg.get("oobieApproach", 0.10), "b": 0.05}       # how far above a piece each hand comes in
     dims = {}
     for pid, o in objs.items():
         dims.setdefault(pid.split("_")[1], piece_dims(o))
@@ -477,7 +493,7 @@ def bake(tracks, carries, objs, start_pos, grave_init, fps, end):
             if idle > 0:            # waiting: a slow breath, and Oobie turns his head to watch the Brain's hand
                 loc = loc + Vector((0, 0, idle * 0.004 * math.sin(2 * math.pi * t / 2.6 + (0 if c == "w" else 1.7))))
                 if c == "w":
-                    yaw += idle * (facing(0.0, loc, now["b"][0], 16.0) - 0.0)
+                    yaw += idle * facing(0.0, loc, now["b"][0], getattr(rig, "watch", 16.0))
             state[c] = (loc, yaw)
             rig.root.location = loc
             rig.root.rotation_euler = (0, 0, math.radians(yaw))
@@ -526,12 +542,14 @@ def build(cfg=None):
     eye_white = glossy_material("eye_white", (0.90, 0.90, 0.88), 0.18, coat=0.7)
     eye_black = glossy_material("eye_black", (0.004, 0.004, 0.004), 0.1, coat=0.8)
     w = build_oobie(oobie_skin, eye_white, eye_black, Vector(cfg.get("backW", (0.12, -0.92, 0.50))),
-                    cfg.get("oobieScale", 1.0))
+                    cfg.get("oobieScale", 1.0), cfg.get("oobieHandLength", 1.0), cfg.get("oobieHandWidth", 1.0),
+                    cfg.get("oobieHandPitch", 0.0), cfg.get("oobieFingerLength", 1.0), cfg.get("oobieBodyWidth", 1.0))
     if "oobieWristDir" in cfg:          # which way the body leaves the head-hand (default back and up)
         w.wrist_dir = Vector(cfg["oobieWristDir"])
     w.lift = cfg.get("oobieLift", w.lift)
     w.arch = cfg.get("oobieArch", w.arch)
     w.grip_base = cfg.get("oobieGripBase", w.grip_base)
+    w.watch = cfg.get("oobieWatch", 16.0)       # degrees Oobie turns his head toward the Brain's hand while he waits
     if "oobieRest" in cfg or "oobieSplay" in cfg:   # finger bends while waiting (degrees per joint, base first)
         bend = cfg.get("oobieRest", [a for a, _, _ in w.poses["rest"][0]])
         splay = cfg.get("oobieSplay", [0, 0, 0, 0])     # sideways spread per finger, + = toward finger 0's side
