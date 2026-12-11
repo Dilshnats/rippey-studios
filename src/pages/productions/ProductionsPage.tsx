@@ -16,6 +16,7 @@ import {
   Footprints,
   Gauge,
   Hand,
+  HandGrab,
   HardDrive,
   ListTodo,
   Play,
@@ -55,6 +56,7 @@ const FIX_ICONS: Record<string, LucideIcon> = {
   scratch: Footprints,
   chess: Castle,
   pace: Gauge,
+  hands: HandGrab,
   repeat: Repeat,
   ending: Flag,
 };

@@ -12,9 +12,14 @@ az/el in degrees around the target (az -90 = White's side, 180 = the queenside),
 "camera": {"auto": {"el": 30, "lens": 42, "wide": 0.8, "side": -90}} frames every move by itself: a wide start,
 then each move from the side it happens on (always from White's half, so the board never flips), with a slow
 push-in while the move is held.
+"camera": {"side": {"az": 30, "el": 26, "dist": 1.05, "lens": 34, "follow": 0.35}} holds one 3/4 view from the
+kingside (never crossing the line between the two players) and drifts toward each move ("followZ": false keeps the
+view's height, so a tall hand stays in frame).
 "slap": {"at": 0.6, "path": [[t, x, y, z], ...], "size": [0.05, 0.56, 0.07], "tilt": 30} knocks the pieces off with real
 rigid-body physics: an unseen paddle follows the path (t in seconds from "at") and every piece becomes a physical
-body at "at" (the hand that pushes it is not modelled yet).
+body at "at". With "hands", Oobie's head-hand rides the paddle, so the hand is what hits them.
+"hands": {...} (see hands.py) makes Oobie's head-hand and the Brain's hand move every piece; "move" times are then
+replaced by the hands' own reach, grip, carry and release, and timing.json lists each grab's lift and set-down.
 
 Pieces keep one object each for the whole game (ids from chess_states.py), captured pieces are carried off the
 board to the side, and every held position is checked square by square against the PGN before rendering.
@@ -301,6 +306,38 @@ def graveyard_spot(color, k):
     return Vector((side * (HALF + BORDER + 0.045 + col * 0.05), (3.5 - row) * 0.055, 0.0))
 
 
+def taken_spot(color, k):
+    """Hands mode: the capturer keeps what it took on its own side of the table, queenside, rows of five."""
+    side = -1 if color == "b" else 1          # black pieces taken by White sit in front of White (y < 0)
+    row, col = divmod(k, 5)
+    return Vector((-0.035 - col * 0.052, side * (HALF + BORDER + 0.045 + row * 0.052), 0.0))
+
+
+def animate_hands(states, shot, objs, rigs, hands):
+    fps = shot.get("fps", 30)
+    bpy.context.scene.render.fps = fps
+    a = shot["fromPly"]
+    taken, grave = {"w": 0, "b": 0}, {}
+    for p in states["plies"][:a]:
+        if p["captured"]:
+            c = p["captured"][0]
+            grave[p["captured"]] = taken_spot(c, taken[c])
+            taken[c] += 1
+    start_pos = {}
+    for pid, info in states["positions"][a]["pieces"].items():
+        v = sq_xy(info["square"])
+        start_pos[pid] = Vector((v.x, v.y, BOARD_TOP))
+
+    def grave_spot(pid):
+        c = pid[0]
+        taken[c] += 1
+        return taken_spot(c, taken[c] - 1)
+
+    tracks, carries, timeline, holds, events, end = hands.plan(states, shot, objs, rigs, start_pos, grave_spot)
+    hands.bake(tracks, carries, objs, start_pos, grave, fps, end)
+    return holds, end, timeline, events
+
+
 def key_loc(o, frame, loc):
     o.location = loc
     o.keyframe_insert("location", frame=frame)
@@ -402,6 +439,25 @@ def auto_keys(cfg, timeline, end):
     return keys
 
 
+def side_keys(cfg, timeline, end):
+    """One steady 3/4 view from the kingside (the camera never crosses the line between the players), drifting a
+    little toward each move and pushing in slowly over the shot."""
+    az, el, dist, lens = cfg.get("az", 30), cfg.get("el", 26), cfg.get("dist", 1.05), cfg.get("lens", 34)
+    follow, push, swing = cfg.get("follow", 0.35), cfg.get("push", 0.06), cfg.get("swing", 6)
+    follow_z = cfg.get("followZ", True)       # false: keep the target's height (keeps a tall hand in frame)
+    center = Vector(cfg.get("target", (0.0, -0.03, 0.09)))
+    keys = [{"t": 0.0, "target": list(center), "az": az, "el": el, "dist": dist, "lens": lens}]
+    n = max(1, len(timeline))
+    for i, (p, t, dur, hold) in enumerate(timeline):
+        c = sq_xy(p["from"]).lerp(sq_xy(p["to"]), 0.6)
+        tgt = center.lerp(Vector((c.x, c.y, 0.03 if follow_z else center.z)), follow)
+        keys.append({"t": max(keys[-1]["t"] + 0.4, t + 0.5 * dur), "target": list(tgt), "az": az + swing * (i + 1) / n,
+                     "el": el, "dist": dist * (1 - push * (i + 1) / n), "lens": lens})
+    if keys[-1]["t"] < end:
+        keys.append(dict(keys[-1], t=end))
+    return keys
+
+
 def camera(shot, timeline=(), end=0.0):
     scene = bpy.context.scene
     fps = scene.render.fps
@@ -420,7 +476,9 @@ def camera(shot, timeline=(), end=0.0):
     cd.sensor_width = 36
     cd.clip_start = 0.01
     cam_spec = shot["camera"]
-    if cam_spec == "auto" or isinstance(cam_spec, dict):
+    if isinstance(cam_spec, dict) and "side" in cam_spec:
+        cam_spec = side_keys(cam_spec["side"], timeline, end)
+    elif cam_spec == "auto" or isinstance(cam_spec, dict):
         cam_spec = auto_keys(cam_spec.get("auto", {}) if isinstance(cam_spec, dict) else {}, timeline, end)
     for k in cam_spec:
         f = round(k["t"] * fps) + 1
@@ -579,11 +637,21 @@ def main():
     pieces = build_set(a.asset)
     lights()
     objs = assign(pieces, states, shot["fromPly"])
-    holds, end, timeline = animate(states, shot, objs)
+    rigs, events = None, []
+    if "hands" in shot:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        sys.dont_write_bytecode = True   # no __pycache__ in the repo
+        import hands
+        rigs = hands.build(shot["hands"])
+        holds, end, timeline, events = animate_hands(states, shot, objs, rigs, hands)
+    else:
+        holds, end, timeline = animate(states, shot, objs)
     camera(shot, timeline, end)
+    grabs = {e["ply"]: e["grabs"] for e in events}
     timing = {"fps": shot.get("fps", 30), "seconds": round(end, 3), "plies": [
-        {"ply": p["ply"], "san": p["san"], "start": round(t, 3), "land": round(t + dur, 3),
-         "holdEnd": round(t + dur + hold, 3), "capture": bool(p["captured"]), "castle": bool(p["rook"])}
+        dict({"ply": p["ply"], "san": p["san"], "start": round(t, 3), "land": round(t + dur, 3),
+              "holdEnd": round(t + dur + hold, 3), "capture": bool(p["captured"]), "castle": bool(p["rook"])},
+             **({"grabs": grabs[p["ply"]]} if p["ply"] in grabs else {}))
         for p, t, dur, hold in timeline]}
     (out / "timing.json").write_bytes((json.dumps(timing, indent=1) + "\n").encode("utf-8"))
     bad = check_positions(states, objs, holds)

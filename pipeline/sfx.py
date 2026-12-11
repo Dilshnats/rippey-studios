@@ -5,7 +5,8 @@
     python sfx.py room OUT.wav --seconds 4.0
 
 chess   : one soft lift and one landing "tok" per move from chess_scene.py's timing.json; captures add the taken
-          piece being set down beside the board, castling adds the rook landing.
+          piece being set down beside the board, castling adds the rook landing. With hands, each grab's own lift
+          and set-down times are used.
 clatter : a whoosh and a burst of pieces hitting wood (the slap); a negative --at gives only the falling pieces.
 room    : quiet room tone only (every mode mixes it in).
 WAV files are 48 kHz stereo 16-bit.
@@ -70,6 +71,15 @@ def silence(seconds):
 def chess(timing, t0, t1, rng, room=True):
     buf = room_tone(t1 - t0, rng) if room else silence(t1 - t0)
     for p in timing["plies"]:
+        if "grabs" in p:  # hands mode: a soft tick as fingers lift each piece, a tok where it is set down
+            for g in p["grabs"]:
+                place(buf, tok(rng, 0.08, pitch=1.3, dull=0.6, seconds=0.06), g["lift"] - t0 + 0.02)
+                if g["role"] == "taken":  # set down on the table beside the board
+                    place(buf, tok(rng, 0.22, pitch=0.85, dull=0.4), g["set"] - t0)
+                else:
+                    place(buf, tok(rng, 0.30 if g["role"] == "rook" else 0.42 if p["capture"] else 0.34,
+                                   pitch=0.95 if g["role"] == "rook" else 1.0), g["set"] - t0)
+            continue
         start, land = p["start"] - t0, p["land"] - t0
         dur = land - start
         lift_at = start + (0.3 * dur if p["capture"] else 0.0) + 0.04

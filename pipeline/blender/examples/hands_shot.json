@@ -1,0 +1,15 @@
+{
+  "name": "17.Nf4?? Rxc3! 18.bxc3 Bxc3+ 19.Kf1 Bxa1 (every piece moved by a hand)",
+  "fromPly": 32,
+  "toPly": 38,
+  "fps": 30,
+  "lead": 0.6,
+  "tail": 0.6,
+  "fstop": 5.6,
+  "hands": {"pace": 1.3, "hold": 0.1},
+  "plies": {
+    "33": {"pace": 0.85, "hold": 1.1},
+    "34": {"pace": 0.9, "hold": 0.9}
+  },
+  "camera": {"side": {"az": 55, "dist": 0.95, "follow": 0.45}}
+}
