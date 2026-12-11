@@ -1,11 +1,13 @@
 """Render a depth guide (near = white, far = black) from a scene saved by chess_scene.py, for video models
 that take a depth control (Wan VACE in ComfyUI).
 
-    blender -b SCENE.blend -P depth_pass.py -- --out DIR [--near 0.4] [--far 4.0] [--start 1] [--end N]
+    blender -b SCENE.blend -P depth_pass.py -- --out DIR [--near 0.4] [--far 4.0] [--start 1] [--end N] [--hide oobie_,brain_]
 
 Every object gets an emission material whose brightness is the normalised inverse view depth
 ((1/z - 1/far) / (1/near - 1/far)), so the guide is linear in disparity like the depth maps these models
 were trained on. Motion blur and depth of field are off; the camera, its animation and the timing are the scene's.
+--hide leaves out every object whose name starts with one of the given prefixes (oobie_,brain_ = the characters,
+for a guide that repaints only the board around a character kept from the footage).
 """
 import argparse
 import sys
@@ -45,6 +47,7 @@ def main():
     a.add_argument("--start", type=int, default=0)
     a.add_argument("--end", type=int, default=0)
     a.add_argument("--samples", type=int, default=8)
+    a.add_argument("--hide", default="", help="comma-separated object name prefixes to leave out")
     args = a.parse_args(sys.argv[sys.argv.index("--") + 1:])
     scene = bpy.context.scene
     scene.view_layers[0].material_override = depth_material(args.near, args.far)
@@ -54,8 +57,9 @@ def main():
     if bg:
         bg.inputs["Color"].default_value = (0, 0, 0, 1)
         bg.inputs["Strength"].default_value = 0.0
+    hide = tuple(p for p in args.hide.split(",") if p)
     for o in scene.objects:
-        if o.type == "LIGHT":
+        if o.type == "LIGHT" or (hide and o.name.startswith(hide)):
             o.hide_render = True
     r = scene.render
     r.use_motion_blur = False

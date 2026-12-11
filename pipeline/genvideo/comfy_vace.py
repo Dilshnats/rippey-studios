@@ -11,13 +11,15 @@ JOB.json keys:
   width, height, length             length = 4n+1 frames; Wan runs at 16 fps
   steps, cfg, shift, seed           sampler settings (sampler? scheduler? default uni_pc / simple)
   strength                          how strongly the control video steers (1.0 = fully)
-  control_video?                    a video in ComfyUI's input folder (depth/pose/edge guide, `length` frames)
-  control_mask?                     a video in the input folder; white = generate, black = keep the control video
+  control_video?                    a video in ComfyUI's input folder (depth/pose/edge guide, `length` frames);
+                                    a still (.png/.jpg) for a one-frame job (length 1)
+  control_mask?                     a video (or still) in the input folder; white = generate, black = keep the control
   reference_image?                  a still in the input folder for the look and the characters
   prefix                            output subfolder/prefix, e.g. "e1/full53_s42"
   unet?, clip?, vae?                model file names
   easycache?                        {"reuse_threshold": 0.2, "start_percent": 0.15, "end_percent": 0.95}: ComfyUI's
-                                    built-in EasyCache skips steps that change little (about 2x faster, small loss)
+                                    built-in EasyCache reuses steps that change little (saved ~10% at 20 steps on a
+                                    GTX 1660 Ti; a higher reuse_threshold saves more and loses more detail)
 """
 import json
 import os
@@ -29,6 +31,10 @@ import uuid
 from pathlib import Path
 
 URL = os.environ.get("RIPPEY_COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+# The folders the studio's ComfyUI start script gives the server (--input-directory, --output-directory)
+COMFY_DIR = Path(os.environ.get("RIPPEY_STUDIO_HOME", Path.home() / "RippeyStudio")) / "comfy"
+INPUT_DIR, OUTPUT_DIR = COMFY_DIR / "input", COMFY_DIR / "output"
+STILL = (".png", ".jpg", ".jpeg", ".webp")
 MODELS = {"unet": ("diffusion_models", "wan2.1_vace_1.3B_fp16.safetensors"),
           "clip": ("text_encoders", "umt5_xxl_fp8_e4m3fn_scaled.safetensors"),
           "vae": ("vae", "wan_2.1_vae.safetensors")}
@@ -66,18 +72,25 @@ def build(job):
         wf["cache"] = {"class_type": "EasyCache", "inputs": {"model": ["shift", 0], "verbose": False, **ec}}
         wf["sample"]["inputs"]["model"] = ["cache", 0]
     if job.get("control_video"):
-        wf["cv_load"] = {"class_type": "LoadVideo", "inputs": {"file": job["control_video"]}}
-        wf["cv"] = {"class_type": "GetVideoComponents", "inputs": {"video": ["cv_load", 0]}}
-        wf["vace"]["inputs"]["control_video"] = ["cv", 0]
+        wf["vace"]["inputs"]["control_video"] = frames(wf, "cv", job["control_video"])
     if job.get("control_mask"):
-        wf["cm_load"] = {"class_type": "LoadVideo", "inputs": {"file": job["control_mask"]}}
-        wf["cm"] = {"class_type": "GetVideoComponents", "inputs": {"video": ["cm_load", 0]}}
-        wf["cm_mask"] = {"class_type": "ImageToMask", "inputs": {"image": ["cm", 0], "channel": "red"}}
+        wf["cm_mask"] = {"class_type": "ImageToMask", "inputs": {"image": frames(wf, "cm", job["control_mask"]),
+                                                                 "channel": "red"}}
         wf["vace"]["inputs"]["control_masks"] = ["cm_mask", 0]
     if job.get("reference_image"):
         wf["ref"] = {"class_type": "LoadImage", "inputs": {"image": job["reference_image"]}}
         wf["vace"]["inputs"]["reference_image"] = ["ref", 0]
     return wf
+
+
+def frames(wf, key, file):
+    """Nodes that load a video's frames, or one still for a one-frame job; returns the IMAGE output."""
+    if file.lower().endswith(STILL):
+        wf[key] = {"class_type": "LoadImage", "inputs": {"image": file}}
+    else:
+        wf[key + "_load"] = {"class_type": "LoadVideo", "inputs": {"file": file}}
+        wf[key] = {"class_type": "GetVideoComponents", "inputs": {"video": [key + "_load", 0]}}
+    return [key, 0]
 
 
 def call(path, data=None, timeout=60):

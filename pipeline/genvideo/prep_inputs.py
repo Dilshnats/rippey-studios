@@ -4,9 +4,14 @@
     python prep_inputs.py ref IMAGE OUT.png [--size 832x480]
     python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 17 --span 3.2     # 17 frames spread over 3.2 s (preview)
     python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 53 --roll 1.19   # add the footage camera's roll
+    python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 53 --lock-first KEYFRAME.png
 
 --roll DEG rotates every guide frame about its centre, which is exactly a camera roll (board_camera.py prints the
 footage camera's roll; chess_scene.py cameras have none).
+
+--lock-first puts a still (a corrected keyframe from the footage, at the footage's framing) in place of the first
+guide frame and writes OUT_mask.mp4 next to OUT.mp4 (first frame black = keep it, the rest white = generate), so
+the run starts on that exact picture and the guide steers the motion after it (job keys control_video, control_mask).
 
 Guide frames are numbered PNGs (Blender's ####.png, 8 or 16 bit). Depth guides are scaled with one shot-wide
 maximum so they do not flicker. Frames are resized to cover SIZE and centre-cropped (same as the reference).
@@ -61,12 +66,26 @@ def control(a):
                 im = cv2.cvtColor(np.clip(im.astype(np.float32) / top * 255, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
             elif im.dtype != np.uint8:
                 im = (im / 257).astype(np.uint8)
-            cv2.imwrite(f"{tmp}/{k:04d}.png", fit(roll(im, a.roll), w, h))
+            if k == 0 and a.lock_first:
+                im = cv2.imread(a.lock_first)
+                if im is None:
+                    raise SystemExit(f"cannot read {a.lock_first}")
+                cv2.imwrite(f"{tmp}/{k:04d}.png", fit(im, w, h))
+            else:
+                cv2.imwrite(f"{tmp}/{k:04d}.png", fit(roll(im, a.roll), w, h))
+            if a.lock_first:
+                cv2.imwrite(f"{tmp}/m{k:04d}.png", np.full((h, w, 3), 0 if k == 0 else 255, np.uint8))
         rate = (a.frames - 1) / a.span if a.span else a.fps
-        subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-framerate", f"{rate:.6f}", "-i", f"{tmp}/%04d.png",
-                        "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "-r", f"{rate:.6f}", a.out],
-                       check=True)
-    print(f"control {a.out}: {a.frames} frames from guide frames {picks[0]}-{picks[-1]} at {w}x{h}")
+        outs = [("%04d.png", a.out)]
+        if a.lock_first:
+            mask_out = str(Path(a.out).with_name(Path(a.out).stem + "_mask.mp4"))
+            outs.append(("m%04d.png", mask_out))
+        for pattern, out in outs:
+            subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-framerate", f"{rate:.6f}", "-i", f"{tmp}/{pattern}",
+                            "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "-r", f"{rate:.6f}", out],
+                           check=True)
+    print(f"control {a.out}: {a.frames} frames from guide frames {picks[0]}-{picks[-1]} at {w}x{h}"
+          + (f"; first frame {a.lock_first}, mask {mask_out}" if a.lock_first else ""))
 
 
 def ref(a):
@@ -88,5 +107,6 @@ if __name__ == "__main__":
     p.add_argument("--span", type=float, default=0.0)
     p.add_argument("--size", default="832x480")
     p.add_argument("--roll", type=float, default=0.0)
+    p.add_argument("--lock-first", default="")
     args = p.parse_args()
     (control if args.kind == "control" else ref)(args)

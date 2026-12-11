@@ -7,7 +7,9 @@ SHOT.json:
     {"fromPly": 32, "toPly": 38, "fps": 30, "lead": 2.0, "tail": 0.0,
      "plies": {"33": {"move": 1.2, "hold": 1.2}, ...},          # seconds; defaults move 1.1, hold 1.0
      "camera": [{"t": 0, "target": "d3" | [x,y,z], "az": -128, "el": 38, "dist": 0.78, "lens": 38}, ...],
-     "fstop": 2.8}
+     "fstop": 2.8, "tableRadius": 0.78}
+"tableRadius" is the round table's radius in metres (0.40 = the table in the original film, just past the board's
+corners; captured pieces are set down up to ~0.45 m from the centre, so keep 0.5 or more in shots with captures).
 az/el in degrees around the target (az -90 = White's side, 180 = the queenside), dist in metres.
 "camera": {"auto": {"el": 30, "lens": 42, "wide": 0.8, "side": -90}} frames every move by itself: a wide start,
 then each move from the side it happens on (always from White's half, so the board never flips), with a slow
@@ -180,7 +182,7 @@ def find_image(part):
 
 
 # ---------- scene ----------
-def build_set(asset):
+def build_set(asset, table_radius=0.78):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=asset)
     board = bpy.data.objects.get("board")
@@ -234,7 +236,7 @@ def build_set(asset):
                 bpy.context.collection.objects.link(o)
                 o.location = (x, y, BOARD_TOP - 0.0010)
                 o.modifiers.new("bevel", "BEVEL").width = 0.0004
-    bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=0.78, depth=0.035, location=(0, 0, -0.0175))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=table_radius, depth=0.035, location=(0, 0, -0.0175))
     t = bpy.context.active_object
     t.name = "table"
     t.data.materials.append(table_m)
@@ -634,7 +636,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     states = json.loads(Path(a.states).read_text())
     shot = json.loads(Path(a.shot).read_text())
-    pieces = build_set(a.asset)
+    pieces = build_set(a.asset, shot.get("tableRadius", 0.78))
     lights()
     objs = assign(pieces, states, shot["fromPly"])
     rigs, events = None, []

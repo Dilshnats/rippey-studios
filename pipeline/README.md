@@ -9,7 +9,7 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | FFmpeg | `RIPPEY_STUDIO_HOME/tools/ffmpeg/bin` or PATH |
 | Blender 5.x | `RIPPEY_STUDIO_HOME/tools/blender*/blender.exe` |
 | Python 3.12 | `pip install chess numpy opencv-python-headless pillow` |
-| ComfyUI (portable) + Wan 2.1 VACE 1.3B, only for `genvideo/` | `RIPPEY_STUDIO_HOME/tools/comfyui`; model files in `RIPPEY_STUDIO_HOME/models` via ComfyUI's `extra_model_paths.yaml`; server at `RIPPEY_COMFY_URL` (default `http://127.0.0.1:8188`) |
+| ComfyUI (portable) + Wan 2.1 VACE 1.3B, only for `genvideo/` | `RIPPEY_STUDIO_HOME/tools/comfyui`; model files in `RIPPEY_STUDIO_HOME/models` via ComfyUI's `extra_model_paths.yaml`; server at `RIPPEY_COMFY_URL` (default `http://127.0.0.1:8188`), started with `--input-directory RIPPEY_STUDIO_HOME/comfy/input --output-directory RIPPEY_STUDIO_HOME/comfy/output` |
 
 ## Tools
 
@@ -20,11 +20,14 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | `mouth_fix.py VIDEO OUTDIR --start --end --ref --ellipse CX CY RX RY --track X0 Y0 X1 Y1` | Removes a feature (a mouth) from a shot: tracks a rigid area, fills the moving mask, matches the grain. `--dark 0.55` makes the mask follow a mouth that opens (dark shapes that run out of the search area, like glasses rims, are skipped). `--follow` tracks the open mouth itself instead of the head, for fast moves. Only the mask changes; frames where tracking is lost stay untouched. Writes `fixed/`, `fixed.mp4`, `before_after.mp4`, `check.jpg`, `track.json`. |
 | `compare.py OUT.jpg --row LABEL VIDEO 1.5:4=S02 ...` | Before/after stills: one labeled row per video at the times you pick. |
 | `keyframes.py PRODUCTION SHOT [--every 0.5]` | Keyframes from the original at full quality: decodes every frame of the shot losslessly, scores sharpness (motion blur scores low) and keeps the first, the last and the sharpest frame in each half second. Writes `keyframes/SHOT/` (PNGs, `keyframes.json`, `sheet.jpg`); a corrected version goes in `keyframes/SHOT/fixed/` under the same name. The Productions page shows them in the shot panel. |
-| `blender/chess_scene.py` | 3D chess from the game file: wood set, lights, camera keys (or `"camera": {"auto": {}}` to frame each move, `"camera": {"side": {}}` for a steady 3/4 view that never crosses the line between the players), piece moves with lifts, captures, castling, and an optional rigid-body `"slap"`. With `"hands"` every piece is moved by a character's hand (see `hands.py`). Checks the start and every held position against the game before rendering; writes `timing.json` (when each move starts, lands, ends, and with hands each grab's lift and set-down). |
+| `blender/chess_scene.py` | 3D chess from the game file: wood set, lights, camera keys (or `"camera": {"auto": {}}` to frame each move, `"camera": {"side": {}}` for a steady 3/4 view that never crosses the line between the players), piece moves with lifts, captures, castling, and an optional rigid-body `"slap"`. With `"hands"` every piece is moved by a character's hand (see `hands.py`). `"tableRadius": 0.40` matches the original film's small table (default 0.78). Checks the start and every held position against the game before rendering; writes `timing.json` (when each move starts, lands, ends, and with hands each grab's lift and set-down). |
 | `blender/hands.py` | The hands for `chess_scene.py`: Oobie's head-hand (four fat fingers, googly eyes, forearm body) for White and the Brain's small hand on a long thin arm for Black, built from smooth shapes. Plans every ply as reach, grip, lift, carry, set down, let go and go back (captures: the taken piece goes to the capturer's side first; castling: king, then rook), keys every frame, and in a slap shot makes Oobie sweep the board with his head-hand and forearm. `"hands": {"pace": 1.2, "hold": 0.3}` sets the speed. |
 | `camera/board_lines.py`, `board_vp.py`, `board_camera.py` | Matches a 3D camera to footage of the board: finds the square edges, then solves the focal length and pose from them (about 1 px error on S05). Prints a `chess_scene.py` camera key and draws the solved grid over the frame to check. |
-| `blender/depth_pass.py` | A depth guide (near = white) from a saved `chess_scene.py` scene: every frame, same camera and timing, no blur. |
-| `genvideo/prep_inputs.py` | Turns guide frames into a control video at Wan's 16 fps and size, and crops a reference still to match. |
+| `blender/depth_pass.py` | A depth guide (near = white) from a saved `chess_scene.py` scene: every frame, same camera and timing, no blur. `--hide oobie_,brain_` leaves the characters out, for repainting only the board around a character kept from the footage. |
+| `genvideo/prep_inputs.py` | Turns guide frames into a control video at Wan's 16 fps and size (`--roll` adds the footage camera's roll), and crops a reference still to match. `--lock-first KEYFRAME.png` makes the run start on that exact picture and the guide steer the motion after it (also writes the mask video). |
+| `blender/still.py` | One still from a saved `chess_scene.py` scene; `--hide oobie_,brain_` leaves the characters out. |
+| `genvideo/gray_guide.py` | A gray guide for `fix_keyframe.py`: that still in grayscale, toned to the original frame. Unlike depth it shows which pieces are black (with depth alone, tests E1 and E2 showed Black's e5 pawn as a white one). |
+| `genvideo/fix_keyframe.py PRODUCTION SHOT FRAME --guide G --mask M` | Corrects a keyframe from `keyframes.py`: repaints only the mask's white part with Wan VACE so it matches the guide (best: a gray guide of the right position from the matched camera) and keeps every other pixel of the original. About 1.5 minutes a frame. Writes `keyframes/SHOT/fixed/`, so the Productions page shows the corrected frame. |
 | `genvideo/comfy_vace.py JOB.json` | Runs a Wan VACE job on the local ComfyUI (control video + reference still + prompt) and writes `JOB.result.json` (time, frames, settings). `--check` shows the GPU and whether the model files are in place. |
 | `genvideo/compare_gen.py` | Original next to the generated shot: `compare.mp4` (same timing) and `compare.jpg` (original, guide, result at five times). |
 | `sfx.py chess TIMING.json OUT.wav` | Synthesised sound (no samples): room tone, wooden piece lifts and landings in time with a render (with hands: at each grab), the slap's clatter. |
@@ -48,6 +51,18 @@ python genvideo/comfy_vace.py job.json        # {"prompt": ..., "control_video":
 python genvideo/compare_gen.py OUT --orig FRAMES --orig-first 346 --orig-count 97 --gen "COMFY_OUTPUT/PREFIX_*.png" --guide DEPTH
 ```
 
+Starting from a corrected frame of the original instead (the film's own look, the right position):
+
+```sh
+python keyframes.py oobie-vs-brain S05
+blender -b OUTDIR/scene.blend -P blender/depth_pass.py -- --out BOARD --start 1 --end 1 --hide oobie_,brain_
+blender -b OUTDIR/scene.blend -P blender/still.py -- --out board.png --frame 1 --hide oobie_,brain_
+python genvideo/gray_guide.py board.png BOARD/0001.png PRODUCTION/keyframes/S05/f00346.png gray.png --roll 1.19
+python genvideo/fix_keyframe.py oobie-vs-brain S05 346 --guide gray.png --mask MASK.png --roll 1.19 --prompt "... the white pieces are pale cream maple wood, the black pieces are glossy black ebony ..."
+python genvideo/prep_inputs.py control DEPTH COMFY_INPUT/guide.mp4 --frames 53 --roll 1.19 --lock-first PRODUCTION/keyframes/S05/fixed/f00346.png
+python genvideo/comfy_vace.py job.json        # {..., "control_video": "guide.mp4", "control_mask": "guide_mask.mp4"}
+```
+
 The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal and AO maps are used.
 
 ## Not here yet
@@ -55,4 +70,4 @@ The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal
 - The hands are simple shapes, not full characters: the one-finger scratch and the Brain's last look still need 3D Oobie and Brain models.
 - Boards seen behind the characters in original shots still show the original (wrong) positions.
 - Music: the original score can't follow the new cut; cuts get room tone and piece sounds only.
-- Local AI video (Wan VACE 1.3B) runs, but one 3-second try at 832x480 takes about 77 minutes on a GTX 1660 Ti, and it doesn't hold the characters' look yet: test E1 kept the board, the move and the camera, but made Oobie orange and thin. Paid or cloud models are not connected.
+- Local AI video (Wan VACE 1.3B) runs, but one 3-second try at 832x480 takes 70-77 minutes on a GTX 1660 Ti, and it doesn't match the original's look yet: test E1 kept the board, the move and the camera but made Oobie orange and thin; E2 (Oobie's guide reshaped) got his skin, body and background close, but his fingers turn into a claw during the grab and the light is plainer than the original's. Paid or cloud models are not connected.
