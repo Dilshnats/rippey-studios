@@ -73,20 +73,58 @@ async function getJson<T>(url: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+const REFRESH_MS = 10_000;
+
+/** Reads a JSON file from the studio PC, then again whenever the tab comes back into view and every REFRESH_MS
+ *  while it is visible, so a new cut shows up without a reload. The same text changes nothing; if the first read
+ *  fails (the public site has no files) it stops. */
+function useLiveJson<T>(url: string): { data: T | null; failed: boolean } {
+  const [state, setState] = useState<{ data: T | null; failed: boolean }>({ data: null, failed: false });
+  useEffect(() => {
+    let live = true;
+    let last: string | null = null;
+    let asked = 0;
+    let shown = 0;
+    async function load() {
+      const n = ++asked;
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) throw new Error(`${url}: ${r.status}`);
+        const text = await r.text();
+        if (!live || n < shown || text === last) return;
+        const data = JSON.parse(text) as T;
+        shown = n;
+        last = text;
+        setState({ data, failed: false });
+      } catch {
+        if (live && last === null) setState({ data: null, failed: true });
+      }
+    }
+    function again() {
+      if (last !== null && document.visibilityState === 'visible') void load();
+    }
+    void load();
+    const timer = window.setInterval(again, REFRESH_MS);
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, [url]);
+  return state;
+}
+
 export default function ProductionsPage() {
   const { name } = useParams();
-  return name ? <ProductionView name={name} /> : <ProductionList />;
+  return name ? <ProductionView key={name} name={name} /> : <ProductionList />;
 }
 
 function ProductionList() {
   const nav = useNavigate();
-  const [items, setItems] = useState<ProductionSummary[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    getJson<ProductionSummary[]>(API)
-      .then(setItems)
-      .catch(() => setFailed(true));
-  }, []);
+  const { data: items, failed } = useLiveJson<ProductionSummary[]>(API);
   return (
     <div className="page">
       <PageHeader icon={Film} title="Productions" />
@@ -117,9 +155,8 @@ function ProductionList() {
 
 function ProductionView({ name }: { name: string }) {
   const nav = useNavigate();
-  const [p, setP] = useState<Production | null>(null);
+  const { data: p, failed } = useLiveJson<Production>(fileUrl(name, 'production.json'));
   const [game, setGame] = useState<GameStates | null>(null);
-  const [failed, setFailed] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [filter, setFilter] = useState<Decision | 'all'>('all');
   const [ply, setPly] = useState(0);
@@ -127,24 +164,32 @@ function ProductionView({ name }: { name: string }) {
   const [segId, setSegId] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const loop = useRef<{ start: number; end: number } | null>(null);
+  const seenCuts = useRef<Set<string> | null>(null);
 
   useEffect(() => {
+    if (!p?.game) return;
     let live = true;
-    getJson<Production>(fileUrl(name, 'production.json'))
-      .then((prod) => {
-        if (!live) return;
-        setP(prod);
-        setSel(prod.shots[0]?.id ?? null);
-        if (prod.game)
-          getJson<GameStates>(fileUrl(name, prod.game))
-            .then((g) => live && setGame(g))
-            .catch(() => undefined);
-      })
-      .catch(() => live && setFailed(true));
+    getJson<GameStates>(fileUrl(name, p.game))
+      .then((g) => live && setGame(g))
+      .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [name]);
+  }, [name, p?.game]);
+
+  // Open on the newest cut. A cut that appears later is shown too, unless a video is playing.
+  useEffect(() => {
+    if (!p) return;
+    const before = seenCuts.current;
+    seenCuts.current = new Set((p.cuts ?? []).map((c) => c.id));
+    if (!before) setSel(p.shots[0]?.id ?? null);
+    const newest = p.cuts?.at(-1);
+    if (newest && !before?.has(newest.id) && (!before || video.current?.paused !== false)) {
+      loop.current = null;
+      setCutId(newest.id);
+      setSegId(newest.segments[0]?.id ?? null);
+    }
+  }, [p]);
 
   const counts = useMemo(() => countDecisions(p?.shots ?? []), [p]);
   const shot = p?.shots.find((s) => s.id === sel) ?? null;
