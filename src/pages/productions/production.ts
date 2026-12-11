@@ -70,6 +70,26 @@ export interface Production {
   shots: Shot[];
   tests: ProductionTest[];
   cuts?: Cut[];
+  /** Shots with keyframes/<shot>/keyframes.json (pipeline/keyframes.py). */
+  keyframes?: string[];
+}
+
+/** A frame picked from the original by pipeline/keyframes.py, and its corrected version once one is made. */
+export interface Keyframe {
+  frame: number;
+  time: number;
+  sharpness: number;
+  role: 'first' | 'last' | 'sharpest';
+  file: string;
+  fixed?: string;
+}
+
+/** keyframes/<shot>/keyframes.json */
+export interface KeyframeSet {
+  shot: string;
+  fps: number;
+  size: [number, number];
+  frames: Keyframe[];
 }
 
 export interface Ply {

@@ -351,3 +351,58 @@
 .chip.todo {
   border-style: dashed;
 }
+
+/* keyframes in the shot panel */
+.sp-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sp-keys-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.sp-keys-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok);
+}
+.sp-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
+}
+.sp-keys-grid a {
+  position: relative;
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.sp-keys-grid a.fixed {
+  border-color: var(--ok);
+}
+.sp-keys-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.sp-keys-grid span {
+  position: absolute;
+  left: 4px;
+  bottom: 2px;
+  font-size: 10px;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+.sp-keys-grid svg {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  color: var(--ok);
+}

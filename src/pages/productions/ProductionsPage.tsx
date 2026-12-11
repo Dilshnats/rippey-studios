@@ -18,6 +18,7 @@ import {
   Hand,
   HandGrab,
   HardDrive,
+  Images,
   ListTodo,
   Play,
   Repeat,
@@ -41,6 +42,7 @@ import {
   type CutSegment,
   type Decision,
   type GameStates,
+  type KeyframeSet,
   type Production,
   type ProductionSummary,
   type ProductionTest,
@@ -260,7 +262,7 @@ function ProductionView({ name }: { name: string }) {
                 preload="metadata"
                 onTimeUpdate={onTime}
               />
-              {cut ? seg && <SegPanel p={p} seg={seg} /> : shot && <ShotPanel p={p} shot={shot} />}
+              {cut ? seg && <SegPanel p={p} seg={seg} /> : shot && <ShotPanel name={name} p={p} shot={shot} />}
             </div>
 
             {(p.cuts?.length ?? 0) > 0 && (
@@ -361,7 +363,7 @@ function ProductionView({ name }: { name: string }) {
   );
 }
 
-function ShotPanel({ p, shot }: { p: Production; shot: Shot }) {
+function ShotPanel({ name, p, shot }: { name: string; p: Production; shot: Shot }) {
   const methods = [...new Set(shot.fixes.map((f) => p.fixes[f]?.method).filter((m): m is string => !!m))];
   return (
     <aside className="shot-panel">
@@ -404,7 +406,46 @@ function ShotPanel({ p, shot }: { p: Production; shot: Shot }) {
         </div>
       )}
       {shot.note && <div className="sp-note">{shot.note}</div>}
+      {p.keyframes?.includes(shot.id) && <Keyframes key={shot.id} name={name} shot={shot.id} />}
     </aside>
+  );
+}
+
+/** The shot's keyframes from pipeline/keyframes.py (nothing when there are none); a corrected one shows instead
+ *  of its original, marked. Each opens at full size. */
+function Keyframes({ name, shot }: { name: string; shot: string }) {
+  const base = `keyframes/${shot}`;
+  const { data } = useLiveJson<KeyframeSet>(fileUrl(name, `${base}/keyframes.json`));
+  if (!data?.frames.length) return null;
+  const fixed = data.frames.filter((k) => k.fixed).length;
+  return (
+    <div className="sp-keys">
+      <div className="sp-keys-head">
+        <Images size={13} />
+        {data.frames.length}
+        {fixed > 0 && (
+          <span className="sp-keys-fixed">
+            <CircleCheck size={13} />
+            {fixed}
+          </span>
+        )}
+        <span className="muted">
+          {data.size[0]}×{data.size[1]}
+        </span>
+      </div>
+      <div className="sp-keys-grid">
+        {data.frames.map((k) => {
+          const src = fileUrl(name, `${base}/${k.fixed ?? k.file}`);
+          return (
+            <a key={k.frame} href={src} target="_blank" rel="noreferrer" className={k.fixed ? 'fixed' : ''} data-tip={`${fmtTime(k.time)} · ${k.fixed ? 'fixed' : 'original'}`}>
+              <img src={src} alt="" loading="lazy" />
+              <span>{fmtTime(k.time)}</span>
+              {k.fixed && <CircleCheck size={12} />}
+            </a>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
