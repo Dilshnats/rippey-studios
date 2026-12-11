@@ -320,3 +320,34 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* cut pieces: where each piece of a new cut comes from */
+.kind-original {
+  --dc: var(--text-2);
+}
+.kind-fixed {
+  --dc: var(--warn);
+}
+.kind-3d {
+  --dc: var(--info);
+}
+.kind-physics {
+  --dc: #a78bfa;
+}
+.chip.on[class*='kind-'] {
+  border-color: var(--dc);
+  color: var(--dc);
+  background: color-mix(in srgb, var(--dc) 14%, transparent);
+}
+.todo-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-1);
+  margin-right: 4px;
+}
+.chip.todo {
+  border-style: dashed;
+}

@@ -9,6 +9,12 @@ SHOT.json:
      "camera": [{"t": 0, "target": "d3" | [x,y,z], "az": -128, "el": 38, "dist": 0.78, "lens": 38}, ...],
      "fstop": 2.8}
 az/el in degrees around the target (az -90 = White's side, 180 = the queenside), dist in metres.
+"camera": {"auto": {"el": 30, "lens": 42, "wide": 0.8, "side": -90}} frames every move by itself: a wide start,
+then each move from the side it happens on (always from White's half, so the board never flips), with a slow
+push-in while the move is held.
+"slap": {"at": 0.6, "path": [[t, x, y, z], ...], "size": [0.05, 0.56, 0.07], "tilt": 30} knocks the pieces off with real
+rigid-body physics: an unseen paddle follows the path (t in seconds from "at") and every piece becomes a physical
+body at "at" (the hand that pushes it is not modelled yet).
 
 Pieces keep one object each for the whole game (ids from chess_states.py), captured pieces are carried off the
 board to the side, and every held position is checked square by square against the PGN before rendering.
@@ -318,10 +324,11 @@ def animate(states, shot, objs):
         v = sq_xy(info["square"])
         key_loc(objs[pid], 1, Vector((v.x, v.y, BOARD_TOP)))
     t = shot.get("lead", 2.0)
-    holds = []
+    holds, timeline = [(a, 1)], []
     for p in states["plies"][a:b]:
         spec = shot.get("plies", {}).get(str(p["ply"]), {})
         dur, hold = spec.get("move", 1.1), spec.get("hold", 1.0)
+        timeline.append((p, t, dur, hold))
         o = objs[p["piece"]]
         A, B = sq_xy(p["from"]), sq_xy(p["to"])
         lift = 0.045 if p["piece"].split("_")[1] == "N" else 0.028
@@ -362,7 +369,7 @@ def animate(states, shot, objs):
                 for kp in fc.keyframe_points:
                     kp.interpolation = "BEZIER"
                     kp.handle_left_type = kp.handle_right_type = "AUTO_CLAMPED"
-    return holds, end
+    return holds, end, timeline
 
 
 def action_fcurves(action):
@@ -376,7 +383,26 @@ def action_fcurves(action):
     return out
 
 
-def camera(shot):
+def auto_keys(cfg, timeline, end):
+    """Camera keys that frame each move: start wide, then each move from its own side of White's half."""
+    el, lens, wide, side = cfg.get("el", 30), cfg.get("lens", 42), cfg.get("wide", 0.80), cfg.get("side", -90)
+    keys = [{"t": 0.0, "target": [0.0, -0.02, 0.03], "az": side - 25, "el": el + 8, "dist": wide, "lens": lens - 6}]
+    for i, (p, t, dur, hold) in enumerate(timeline):
+        A, B = sq_xy(p["from"]), sq_xy(p["to"])
+        c = A * 0.4 + B * 0.6
+        dist = min(0.80, max(0.52, 0.50 + (B - A).length * 0.75))
+        az = side + 24 * max(-1.0, min(1.0, c.x / (2.5 * S))) + (5 if i % 2 else -5)
+        tgt = [c.x, c.y, 0.03]
+        keys.append({"t": max(keys[-1]["t"] + 0.45, t + 0.3 * dur), "target": tgt, "az": az, "el": el, "dist": dist,
+                     "lens": lens})
+        keys.append({"t": t + dur + hold * 0.6, "target": tgt, "az": az + 3, "el": el - 1, "dist": dist * 0.93,
+                     "lens": lens})
+    if keys[-1]["t"] < end:
+        keys.append(dict(keys[-1], t=end))
+    return keys
+
+
+def camera(shot, timeline=(), end=0.0):
     scene = bpy.context.scene
     fps = scene.render.fps
     tgt = bpy.data.objects.new("cam_target", None)
@@ -393,7 +419,10 @@ def camera(shot):
     cd.dof.aperture_fstop = shot.get("fstop", 2.8)
     cd.sensor_width = 36
     cd.clip_start = 0.01
-    for k in shot["camera"]:
+    cam_spec = shot["camera"]
+    if cam_spec == "auto" or isinstance(cam_spec, dict):
+        cam_spec = auto_keys(cam_spec.get("auto", {}) if isinstance(cam_spec, dict) else {}, timeline, end)
+    for k in cam_spec:
         f = round(k["t"] * fps) + 1
         c = target_vec(k["target"])
         az, el = math.radians(k["az"]), math.radians(k["el"])
@@ -405,6 +434,63 @@ def camera(shot):
         cd.lens = k.get("lens", 40)
         cd.keyframe_insert("lens", frame=f)
     return cam
+
+
+def slap(shot, objs):
+    """Rigid-body sweep that knocks the pieces off the board; pieces stay animated until the hit."""
+    cfg = shot["slap"]
+    scene = bpy.context.scene
+    fps = scene.render.fps
+    f_hit = round(cfg["at"] * fps) + 1
+    if scene.rigidbody_world is None:
+        bpy.ops.rigidbody.world_add()
+    rbw = scene.rigidbody_world
+    rbw.substeps_per_frame = cfg.get("substeps", 40)
+    rbw.solver_iterations = 30
+    rbw.point_cache.frame_start = 1
+    rbw.point_cache.frame_end = scene.frame_end
+
+    def body(o, kind, shape, mass=1.0, friction=0.5, bounce=0.2):
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.rigidbody.object_add(type=kind)
+        rb = o.rigid_body
+        rb.collision_shape = shape
+        rb.mass, rb.friction, rb.restitution = mass, friction, bounce
+        rb.use_margin, rb.collision_margin = True, 0.0004
+        return rb
+
+    size = 2 * HALF + 2 * BORDER
+    for name, dims, loc in (("collide_board", (size, size, 0.02), (0, 0, BOARD_TOP - 0.01)),
+                            ("collide_table", (1.56, 1.56, 0.04), (0, 0, -0.02))):
+        c = box(name, dims, loc)
+        c.hide_render = True
+        body(c, "PASSIVE", "BOX", friction=0.6, bounce=0.25)
+    for o in objs.values():
+        if o.parent is not None:
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.matrix_world = mw
+        rb = body(o, "ACTIVE", "CONVEX_HULL", mass=0.035, friction=0.45, bounce=0.3)
+        rb.linear_damping, rb.angular_damping = 0.05, 0.15
+        rb.kinematic = True
+        rb.keyframe_insert("kinematic", frame=f_hit - 1)
+        rb.kinematic = False
+        rb.keyframe_insert("kinematic", frame=f_hit)
+    sw = box("paddle", tuple(cfg.get("size", (0.05, 0.56, 0.07))), tuple(cfg["path"][0][1:]))
+    sw.rotation_euler = (0.0, math.radians(cfg.get("tilt", 0.0)), 0.0)  # leading face tipped up = a scoop
+    sw.hide_render = True
+    body(sw, "PASSIVE", "BOX", friction=0.4, bounce=0.1).kinematic = True
+    for tt, x, y, z in cfg["path"]:
+        key_loc(sw, f_hit + round(tt * fps), Vector((x, y, z)))
+    for fc in action_fcurves(sw.animation_data.action):
+        for kp in fc.keyframe_points:
+            kp.interpolation = "LINEAR"
+    for f in range(1, scene.frame_end + 1):   # simulate in order so the cache is whole before rendering
+        scene.frame_set(f)
+    gone = sum(1 for o in objs.values() if xy_sq(o.matrix_world.translation.x, o.matrix_world.translation.y))
+    print(f"SLAP at frame {f_hit}: {gone} piece(s) still over the board at the last frame")
 
 
 def check_positions(states, objs, holds):
@@ -493,12 +579,21 @@ def main():
     pieces = build_set(a.asset)
     lights()
     objs = assign(pieces, states, shot["fromPly"])
-    holds, end = animate(states, shot, objs)
-    camera(shot)
+    holds, end, timeline = animate(states, shot, objs)
+    camera(shot, timeline, end)
+    timing = {"fps": shot.get("fps", 30), "seconds": round(end, 3), "plies": [
+        {"ply": p["ply"], "san": p["san"], "start": round(t, 3), "land": round(t + dur, 3),
+         "holdEnd": round(t + dur + hold, 3), "capture": bool(p["captured"]), "castle": bool(p["rook"])}
+        for p, t, dur, hold in timeline]}
+    (out / "timing.json").write_bytes((json.dumps(timing, indent=1) + "\n").encode("utf-8"))
     bad = check_positions(states, objs, holds)
     print(f"BOARD CHECK: {len(holds)} held positions, {'all match the PGN' if not bad else 'MISMATCH ' + str(bad)}")
     if bad:
         raise SystemExit(1)
+    if shot.get("slap"):
+        slap(shot, objs)
+        timing["slapAt"] = shot["slap"]["at"]
+        (out / "timing.json").write_bytes((json.dumps(timing, indent=1) + "\n").encode("utf-8"))
     w, h = (int(x) for x in a.res.split("x"))
     render_settings(a.engine, a.samples, (w, h), out)
     bpy.ops.wm.save_as_mainfile(filepath=str(out / "scene.blend"))

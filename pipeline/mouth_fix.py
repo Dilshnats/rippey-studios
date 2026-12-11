@@ -8,6 +8,11 @@
 --dark RATIO          : also mask, frame by frame, the dark mouth opening that touches the ellipse (pixels darker
                         than RATIO x the skin around it), closed to its outline and grown by --grow px. Use it when
                         the mouth opens and closes; the ellipse alone covers a mouth that keeps its shape.
+                        Dark shapes that run out of the search area (--search x the ellipse), like glasses rims or
+                        hair, are ignored: a mouth sits inside it.
+--follow              : for an open mouth on a fast-moving head (waving): instead of tracking the head, the
+                        ellipse follows the dark opening itself from frame to frame (needs --dark). Frames where
+                        no opening is found near the last spot are left as they were.
 Everything outside the (feathered) mask stays byte-for-byte the original frame. If tracking is lost (a cut, a fast
 move), that frame and the rest of the range in that direction are left exactly as they were, and the count is printed.
 
@@ -88,13 +93,28 @@ def dark_mask(frame, pts, ratio, search=1.8, grow=8):
     skin = float(np.median(gray[big & ~base]))
     dark = ((gray < skin * ratio) & big).astype(np.uint8)
     n, lab = cv2.connectedComponents(dark, connectivity=8)
-    keep = np.isin(lab, [k for k in np.unique(lab[base & (dark > 0)]) if k > 0])
+    edge = big & ~cv2.erode(big.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    crossing = set(np.unique(lab[edge & (dark > 0)]))
+    keep = np.isin(lab, [k for k in np.unique(lab[base & (dark > 0)]) if k > 0 and k not in crossing])
     if not keep.any():
         return keep
     m = np.zeros(dark.shape, np.uint8)
     cv2.fillPoly(m, [cv2.convexHull(cv2.findNonZero(keep.astype(np.uint8)))], 255)
     m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
     return m > 0
+
+
+def follow(img, cur, ell, ratio, search):
+    """Move the search ellipse onto the dark opening nearest to `cur`; (new centre, found?)."""
+    pts = ellipse_points(cur[0], cur[1], ell[2], ell[3])
+    blob = dark_mask(img, pts, ratio, search=search, grow=0)
+    if not blob.any():
+        return cur, False
+    ys, xs = np.nonzero(blob)
+    c1 = np.float32([xs.mean(), ys.mean()])
+    if np.linalg.norm(c1 - cur) > 0.6 * ell[2]:
+        return cur, False
+    return c1, True
 
 
 def fix_frame(frame, mask, feather, rng):
@@ -138,6 +158,8 @@ def main():
     ap.add_argument("--feather", type=float, default=4.0)
     ap.add_argument("--dark", type=float, default=0.0, metavar="RATIO")
     ap.add_argument("--grow", type=int, default=8)
+    ap.add_argument("--search", type=float, default=1.8)
+    ap.add_argument("--follow", action="store_true")
     ap.add_argument("--fps", type=float, default=30.0)
     a = ap.parse_args()
     out = Path(a.outdir)
@@ -154,16 +176,23 @@ def main():
     order = list(range(ref_i, len(src))) + list(range(ref_i - 1, -1, -1))  # walk out from the reference frame
     warps, outlines = {}, {}
     lost = False
+    ratio = a.dark if a.dark > 0 else 0.55
+    cur = cur_ref = np.float32(a.ellipse[:2])
     for i in order:
         if i == ref_i - 1:
-            warp, lost = warps[ref_i], False
+            warp, lost, cur = warps[ref_i], False, cur_ref
         img = cv2.imread(str(src[i]))
         ok = False
-        if not lost:
+        if a.follow:
+            cur, ok = follow(img, cur, a.ellipse, ratio, a.search)
+            if i == ref_i:
+                cur_ref = cur
+            warp = np.float32([[1, 0, cur[0] - a.ellipse[0]], [0, 1, cur[1] - a.ellipse[1]]])
+        elif not lost:
             warp, ok = track(ref_gray, cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32), a.track, warp)
         warps[i] = warp
-        if not ok:  # lost: keep this frame (and the rest in this direction) untouched
-            lost = True
+        if not ok:  # lost: keep this frame (and, when tracking the head, the rest in this direction) untouched
+            lost = not a.follow
             cv2.imwrite(str(out / "fixed" / src[i].name), img)
             h, w = img.shape[:2]
             half = cv2.resize(img, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
@@ -171,10 +200,14 @@ def main():
             log.append({"frame": i, "t": round(a.start + i / a.fps, 3), "tracked": False, "kept": True, "maskArea": 0,
                         "dx": 0.0, "dy": 0.0, "scale": 1.0})
             continue
-        pts = cv2.transform(pts_ref[None], warp)[0] + np.float32([x0, y0])
-        mask = poly_mask(img.shape, pts)
-        if a.dark > 0:
-            mask |= dark_mask(img, pts, a.dark, grow=a.grow)
+        if a.follow:
+            mask = dark_mask(img, ellipse_points(cur[0], cur[1], a.ellipse[2], a.ellipse[3]), ratio,
+                             search=a.search, grow=a.grow)
+        else:
+            pts = cv2.transform(pts_ref[None], warp)[0] + np.float32([x0, y0])
+            mask = poly_mask(img.shape, pts)
+            if a.dark > 0:
+                mask |= dark_mask(img, pts, a.dark, search=a.search, grow=a.grow)
         fixed, box = fix_frame(img, mask, a.feather, rng)
         cv2.imwrite(str(out / "fixed" / src[i].name), fixed)
         h, w = img.shape[:2]

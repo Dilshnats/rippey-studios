@@ -78,6 +78,7 @@ function productions(): Plugin {
             title: p.title ?? d.name,
             shots: p.shots?.length ?? 0,
             tests: p.tests?.length ?? 0,
+            cuts: p.cuts?.length ?? 0,
             thumb: first ? `${p.thumbs ?? 'analysis/shots'}/${first}.jpg` : undefined,
           },
         ];

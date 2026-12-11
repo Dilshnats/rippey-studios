@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  Atom,
   Box,
   Brain,
   Castle,
@@ -16,6 +17,7 @@ import {
   Gauge,
   Hand,
   HardDrive,
+  ListTodo,
   Play,
   Repeat,
   Scissors,
@@ -26,16 +28,22 @@ import { Empty, PageHeader, Thumb } from '@/components/ui/kit';
 import {
   API,
   DECISIONS,
+  KINDS,
   countDecisions,
   fenBoard,
   fileUrl,
   fmtTime,
+  secondsByKind,
+  segmentAt,
   thumbFor,
+  type Cut,
+  type CutSegment,
   type Decision,
   type GameStates,
   type Production,
   type ProductionSummary,
   type ProductionTest,
+  type SegmentKind,
   type Shot,
 } from './production';
 import './productions.css';
@@ -53,6 +61,8 @@ const FIX_ICONS: Record<string, LucideIcon> = {
 const METHOD_ICONS: Record<string, LucideIcon> = { edit: Scissors, 'local-inpaint': Eraser, '3d': Box };
 const DECISION_LABEL: Record<Decision, string> = { keep: 'Keep', fix: 'Fix', replace: 'Replace', move: 'Move', cut: 'Cut' };
 const STATUS_LABEL = { pass: 'Pass', review: 'Your look', fail: 'Fail' } as const;
+const KIND_LABEL: Record<SegmentKind, string> = { original: 'Original', fixed: 'Fixed', '3d': '3D', physics: 'Physics' };
+const KIND_ICONS: Record<SegmentKind, LucideIcon> = { original: Film, fixed: Eraser, '3d': Box, physics: Atom };
 const GLYPH: Record<string, string> = { k: '\u265A', q: '\u265B', r: '\u265C', b: '\u265D', n: '\u265E', p: '\u265F\uFE0E' };
 
 async function getJson<T>(url: string): Promise<T> {
@@ -91,7 +101,7 @@ function ProductionList() {
                 <div className="card-foot">
                   <div className="card-title">{p.title}</div>
                   <div className="card-sub">
-                    {p.shots} shots · {p.tests} tests
+                    {p.shots} shots · {p.tests} tests{p.cuts ? ` · ${p.cuts} cut${p.cuts > 1 ? 's' : ''}` : ''}
                   </div>
                 </div>
               </div>
@@ -111,6 +121,8 @@ function ProductionView({ name }: { name: string }) {
   const [sel, setSel] = useState<string | null>(null);
   const [filter, setFilter] = useState<Decision | 'all'>('all');
   const [ply, setPly] = useState(0);
+  const [cutId, setCutId] = useState<string | null>(null);
+  const [segId, setSegId] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const loop = useRef<{ start: number; end: number } | null>(null);
 
@@ -134,6 +146,24 @@ function ProductionView({ name }: { name: string }) {
 
   const counts = useMemo(() => countDecisions(p?.shots ?? []), [p]);
   const shot = p?.shots.find((s) => s.id === sel) ?? null;
+  const cut = p?.cuts?.find((c) => c.id === cutId) ?? null;
+  const seg = cut?.segments.find((s) => s.id === segId) ?? null;
+  const kindSecs = useMemo(() => (cut ? secondsByKind(cut) : null), [cut]);
+
+  function showCut(id: string | null) {
+    loop.current = null;
+    setCutId(id);
+    const c = p?.cuts?.find((x) => x.id === id);
+    setSegId(c?.segments[0]?.id ?? null);
+  }
+  function playSeg(s: CutSegment) {
+    setSegId(s.id);
+    loop.current = { start: s.start, end: s.end };
+    const v = video.current;
+    if (!v) return;
+    v.currentTime = s.start + 0.01;
+    void v.play().catch(() => undefined);
+  }
   const marked = (n: number) => !!p?.tests.some((t) => t.plies && n >= t.plies[0] && n <= t.plies[1]);
 
   function playShot(s: Shot) {
@@ -155,6 +185,10 @@ function ProductionView({ name }: { name: string }) {
     const v = video.current;
     const l = loop.current;
     if (v && l && v.currentTime >= l.end - 0.04) v.currentTime = l.start + 0.01;
+    else if (v && cut && !l) {
+      const now = segmentAt(cut, v.currentTime);
+      if (now && now.id !== segId) setSegId(now.id);
+    }
   }
 
   return (
@@ -171,10 +205,36 @@ function ProductionView({ name }: { name: string }) {
         ) : !p ? null : (
           <>
             <div className="prod-top">
-              <video ref={video} className="prod-player" src={fileUrl(name, p.original)} controls preload="metadata" onTimeUpdate={onTime} />
-              {shot && <ShotPanel p={p} shot={shot} />}
+              <video
+                ref={video}
+                className="prod-player"
+                src={fileUrl(name, cut ? cut.file : p.original)}
+                controls
+                preload="metadata"
+                onTimeUpdate={onTime}
+              />
+              {cut ? seg && <SegPanel p={p} seg={seg} /> : shot && <ShotPanel p={p} shot={shot} />}
             </div>
 
+            {(p.cuts?.length ?? 0) > 0 && (
+              <div className="prod-filters">
+                <button type="button" className={`chip ${!cut ? 'on' : ''}`} onClick={() => showCut(null)}>
+                  <Film size={13} />
+                  Original {fmtTime(p.info.duration)}
+                </button>
+                {p.cuts!.map((c) => (
+                  <button key={c.id} type="button" className={`chip ${cutId === c.id ? 'on' : ''}`} onClick={() => showCut(c.id)}>
+                    <Scissors size={13} />
+                    {c.title} {fmtTime(c.seconds)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {cut && kindSecs ? (
+              <CutStrip name={name} cut={cut} kindSecs={kindSecs} segId={segId} playSeg={playSeg} playAll={playAll} />
+            ) : (
+              <>
             <div className="prod-filters">
               <button type="button" className={`chip ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>
                 All {p.shots.length}
@@ -209,6 +269,8 @@ function ProductionView({ name }: { name: string }) {
                   </button>
                 ))}
             </div>
+              </>
+            )}
 
             {p.tests.length > 0 && (
               <>
@@ -295,6 +357,120 @@ function ShotPanel({ p, shot }: { p: Production; shot: Shot }) {
         </div>
       )}
       {shot.note && <div className="sp-note">{shot.note}</div>}
+    </aside>
+  );
+}
+
+function CutStrip(props: {
+  name: string;
+  cut: Cut;
+  kindSecs: Record<SegmentKind, number>;
+  segId: string | null;
+  playSeg: (s: CutSegment) => void;
+  playAll: () => void;
+}) {
+  const { name, cut, kindSecs, segId, playSeg, playAll } = props;
+  return (
+    <>
+      <div className="prod-filters">
+        {KINDS.filter((k) => kindSecs[k] > 0).map((k) => {
+          const I = KIND_ICONS[k];
+          return (
+            <span key={k} className={`chip on kind-${k}`}>
+              <I size={13} />
+              {KIND_LABEL[k]} {kindSecs[k].toFixed(0)}s
+            </span>
+          );
+        })}
+        <div className="grow" />
+        <button type="button" className="chip" onClick={playAll}>
+          <Play size={13} />
+          Whole cut
+        </button>
+      </div>
+      <div className="shot-strip">
+        {cut.segments.map((s) => (
+          <button key={s.id} type="button" className={`shot kind-${s.kind} ${s.id === segId ? 'sel' : ''}`} onClick={() => playSeg(s)} data-tip={s.label || undefined}>
+            {s.thumb && <img src={fileUrl(name, s.thumb)} alt="" loading="lazy" draggable={false} />}
+            <span className="shot-id">{s.id}</span>
+            <span className="shot-len">{(s.end - s.start).toFixed(1)}s</span>
+            <span className="shot-fixes">
+              {(s.done ?? []).map((f) => {
+                const I = FIX_ICONS[f] ?? Flag;
+                return <I key={f} size={13} />;
+              })}
+            </span>
+          </button>
+        ))}
+      </div>
+      {cut.todo && cut.todo.length > 0 && (
+        <div className="prod-filters">
+          <span className="todo-head">
+            <ListTodo size={15} />
+            Still to make
+          </span>
+          {cut.todo.map((t) => (
+            <span key={t} className="chip todo">
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function SegPanel({ p, seg }: { p: Production; seg: CutSegment }) {
+  const I = KIND_ICONS[seg.kind];
+  return (
+    <aside className="shot-panel">
+      <div className="sp-head">
+        <b>{seg.id}</b>
+        <span className="muted">
+          {fmtTime(seg.start)} – {fmtTime(seg.end)}
+        </span>
+        <div className="grow" />
+        <span className={`chip on kind-${seg.kind}`}>
+          <I size={13} />
+          {KIND_LABEL[seg.kind]}
+        </span>
+      </div>
+      {seg.label && <div className="sp-what">{seg.label}</div>}
+      {seg.src === 'original' && (
+        <div className="sp-row">
+          <span className="chip">
+            <Film size={13} />
+            {fmtTime(seg.in)} – {fmtTime(seg.out)}
+          </span>
+        </div>
+      )}
+      {(seg.done?.length ?? 0) > 0 && (
+        <div className="sp-row">
+          {seg.done!.map((f) => {
+            const F = FIX_ICONS[f] ?? Flag;
+            return (
+              <span key={f} className="chip st-pass">
+                <CircleCheck size={13} />
+                <F size={13} />
+                {p.fixes[f]?.label ?? f}
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {(seg.left?.length ?? 0) > 0 && (
+        <div className="sp-row">
+          {seg.left!.map((f) => {
+            const F = FIX_ICONS[f] ?? Flag;
+            return (
+              <span key={f} className="chip todo">
+                <F size={13} />
+                {p.fixes[f]?.label ?? f}
+              </span>
+            );
+          })}
+        </div>
+      )}
     </aside>
   );
 }

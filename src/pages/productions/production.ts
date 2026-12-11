@@ -26,6 +26,37 @@ export interface ProductionTest {
   plies?: [number, number];
 }
 
+/** Where a piece of a cut comes from: the original as-is, the original with fixes, a 3D render, a physics render. */
+export type SegmentKind = 'original' | 'fixed' | '3d' | 'physics';
+
+export interface CutSegment {
+  id: string;
+  kind: SegmentKind;
+  label?: string;
+  /** Seconds into the cut. */
+  start: number;
+  end: number;
+  /** "original" or a render folder; in/out are seconds of that source. */
+  src: string;
+  in: number;
+  out: number;
+  thumb?: string;
+  /** Fix kinds done on this piece, and the ones still open. */
+  done?: string[];
+  left?: string[];
+}
+
+/** A new edit of the film, built by pipeline/assemble.py. */
+export interface Cut {
+  id: string;
+  title: string;
+  file: string;
+  seconds: number;
+  fps: number;
+  segments: CutSegment[];
+  todo?: string[];
+}
+
 export interface Production {
   name: string;
   title: string;
@@ -38,6 +69,7 @@ export interface Production {
   methods: Record<string, string>;
   shots: Shot[];
   tests: ProductionTest[];
+  cuts?: Cut[];
 }
 
 export interface Ply {
@@ -63,6 +95,7 @@ export interface ProductionSummary {
   title: string;
   shots: number;
   tests: number;
+  cuts?: number;
   thumb?: string;
 }
 
@@ -89,6 +122,19 @@ export function secondsByDecision(shots: Shot[]): Record<Decision, number> {
   const out: Record<Decision, number> = { keep: 0, fix: 0, replace: 0, move: 0, cut: 0 };
   for (const s of shots) out[s.decision] += Math.max(0, s.end - s.start);
   return out;
+}
+
+export const KINDS: SegmentKind[] = ['original', 'fixed', '3d', 'physics'];
+
+export function secondsByKind(cut: Pick<Cut, 'segments'>): Record<SegmentKind, number> {
+  const out: Record<SegmentKind, number> = { original: 0, fixed: 0, '3d': 0, physics: 0 };
+  for (const s of cut.segments) out[s.kind] = (out[s.kind] ?? 0) + Math.max(0, s.end - s.start);
+  return out;
+}
+
+/** The segment playing at `t` seconds into the cut (null before the start or past the end). */
+export function segmentAt(cut: Pick<Cut, 'segments'>, t: number): CutSegment | null {
+  return cut.segments.find((s) => t >= s.start && t < s.end) ?? null;
 }
 
 /** 64 squares from a FEN, a8 first (row by row as drawn from White's side). '' = empty. */
