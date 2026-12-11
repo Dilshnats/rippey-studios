@@ -16,6 +16,8 @@ JOB.json keys:
   reference_image?                  a still in the input folder for the look and the characters
   prefix                            output subfolder/prefix, e.g. "e1/full53_s42"
   unet?, clip?, vae?                model file names
+  easycache?                        {"reuse_threshold": 0.2, "start_percent": 0.15, "end_percent": 0.95}: ComfyUI's
+                                    built-in EasyCache skips steps that change little (about 2x faster, small loss)
 """
 import json
 import os
@@ -59,6 +61,10 @@ def build(job):
         "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["trim", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": job["prefix"]}},
     }
+    if job.get("easycache"):
+        ec = {"reuse_threshold": 0.2, "start_percent": 0.15, "end_percent": 0.95, **job["easycache"]}
+        wf["cache"] = {"class_type": "EasyCache", "inputs": {"model": ["shift", 0], "verbose": False, **ec}}
+        wf["sample"]["inputs"]["model"] = ["cache", 0]
     if job.get("control_video"):
         wf["cv_load"] = {"class_type": "LoadVideo", "inputs": {"file": job["control_video"]}}
         wf["cv"] = {"class_type": "GetVideoComponents", "inputs": {"video": ["cv_load", 0]}}

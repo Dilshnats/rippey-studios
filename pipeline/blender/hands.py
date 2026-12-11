@@ -10,7 +10,12 @@ bake() keys every frame, so a piece only moves while fingers hold it. A capture 
 to the capturer's side of the table; castling moves the king, then the rook.
 
 Shot JSON: "hands": {"pace": 1.0, "hold": 0.35} (pace > 1 = quicker hands; hold = seconds a move rests before the
-other hand starts), per-ply {"hold": s, "pace": p} in "plies".
+other hand starts), per-ply {"hold": s, "pace": p} in "plies". Placement: "restW"/"restB" (where each hand waits),
+"backW"/"backB" (where each arm goes off camera), "yawW"/"yawB" (which way each hand faces, degrees). Oobie's shape:
+"oobieScale" (whole character size), "oobieWristDir" (direction the body leaves the head-hand), "oobieLift" and
+"oobieArch" (how high the body arches), "oobieRest" (finger bends while waiting, e.g. [-110, -15, -10]),
+"oobieSplay" (sideways spread of the four fingers while waiting, e.g. [14, 5, -5, -14] fans them out),
+"oobieGripBase" (pinching fingers' base bend: -160 reaches straight down, -135 reaches forward so the head stays lower).
 With a "slap" in the shot, Oobie winds up and sweeps his head-hand and forearm across the board along the slap path
 (his forearm lies low across the board, its front edge on the unseen physics paddle that knocks the pieces), and the
 Brain's hand flinches back. "handOffset": [x, y, z] in the slap moves the head-hand relative to the paddle.
@@ -136,6 +141,7 @@ class Rig:
         self.root = empty(f"{name}_root")
         self.fingers = []                  # [(knuckle, lengths, tip radius, joints)]
         self.poses = {}
+        self.arch = 0.10                   # how high the arm arches, per metre of arm length
 
     def finger(self, i, knuckle, r, lengths, mat, taper=0.07):
         joints, parent, loc = [], self.root, knuckle
@@ -171,22 +177,24 @@ OOBIE_FINGER_R = 0.0165
 OOBIE_X = (-0.0555, -0.0185, 0.0185, 0.0555)
 
 
-def build_oobie(skin, eye_white, eye_black, back):
+def build_oobie(skin, eye_white, eye_black, back, k=1.0):
+    """k scales the whole character (head-hand, fingers, eyes, body); grips and moves adapt to it."""
     r = Rig("oobie")
-    ellipsoid("oobie_head", (0.082, 0.070, 0.044), skin, parent=r.root)
+    ellipsoid("oobie_head", (0.082 * k, 0.070 * k, 0.044 * k), skin, parent=r.root)
     for i, x in enumerate(OOBIE_X):
-        r.finger(i, (x, 0.044, -0.012), OOBIE_FINGER_R, (0.046, 0.036, 0.030), skin)
+        r.finger(i, (x * k, 0.044 * k, -0.012 * k), OOBIE_FINGER_R * k, (0.046 * k, 0.036 * k, 0.030 * k), skin)
     for sx in (-1, 1):
-        eye = ellipsoid(f"oobie_eye_{sx}", (0.026, 0.025, 0.026), eye_white, parent=r.root,
-                        loc=(sx * 0.029, -0.016, 0.050))
-        ellipsoid(f"oobie_pupil_{sx}", (0.0105, 0.0055, 0.0105), eye_black, parent=eye,
-                  loc=(-sx * 0.003, 0.0215, 0.003))
-    r.arm = tube("oobie_body", 0.054, skin, taper=(0.92, 1.0, 1.05))
-    r.wrist, r.wrist_dir, r.back, r.lift = Vector((0, -0.035, 0.004)), Vector((0, -1, 0.75)), back, 0.13
+        eye = ellipsoid(f"oobie_eye_{sx}", (0.026 * k, 0.025 * k, 0.026 * k), eye_white, parent=r.root,
+                        loc=(sx * 0.029 * k, -0.016 * k, 0.050 * k))
+        ellipsoid(f"oobie_pupil_{sx}", (0.0105 * k, 0.0055 * k, 0.0105 * k), eye_black, parent=eye,
+                  loc=(-sx * 0.003 * k, 0.0215 * k, 0.003 * k))
+    r.arm = tube("oobie_body", 0.054 * k, skin, taper=(0.92, 1.0, 1.05))
+    r.wrist, r.wrist_dir, r.back, r.lift = Vector((0, -0.035 * k, 0.004 * k)), Vector((0, -1, 0.75)), back, 0.13 * k
     r.poses["rest"] = [[(-128, 0, 0), (-22, 0, 0), (-18, 0, 0)]] * 4
     r.poses["flat"] = [[(-96, 0, 0), (-12, 0, 0), (-8, 0, 0)]] * 4          # fingers straight out, for the slap
     tuck = [(-78, 0, 0), (-72, 0, 0)]
     r.tuck = [[(-112, -10, 0)] + tuck, None, None, [(-112, 10, 0)] + tuck]
+    r.grip_base = -160.0          # middle fingers' base bend when pinching: -160 = straight down under the head
     return r
 
 
@@ -223,7 +231,8 @@ def oobie_grip(r, rh, extra=0.0):
     lo, hi = -15.0, 30.0
     for _ in range(40):
         mid = (lo + hi) / 2
-        pose = [r.tuck[0], [(-160, mid, 0), (-10, 0, 0), (-6, 0, 0)], [(-160, -mid, 0), (-10, 0, 0), (-6, 0, 0)],
+        g = r.grip_base
+        pose = [r.tuck[0], [(g, mid, 0), (-10, 0, 0), (-6, 0, 0)], [(g, -mid, 0), (-10, 0, 0), (-6, 0, 0)],
                 r.tuck[3]]
         t = r.tips(pose)
         if (t[1] - t[2]).length < want:
@@ -300,7 +309,7 @@ def plan(states, shot, objs, rigs, start_pos, grave_spot):
     fps = shot.get("fps", 30)
     cfg = shot.get("hands", {})
     a, b = shot["fromPly"], shot["toPly"]
-    base_yaw = {"w": 0.0, "b": 180.0}
+    base_yaw = {"w": cfg.get("yawW", 0.0), "b": cfg.get("yawB", 180.0)}
     rest = {"w": Vector(cfg.get("restW", (0.03, -0.33, 0.20))), "b": Vector(cfg.get("restB", (-0.02, 0.35, 0.13)))}
     high = {"w": 0.10, "b": 0.05}
     dims = {}
@@ -425,7 +434,7 @@ def arm_points(rig, loc, yaw):
     d = (R @ rig.wrist_dir).normalized()
     s = rig.back
     span = (s - w).length
-    mid = w.lerp(s, 0.5) + Vector((0, 0, rig.lift + 0.10 * span))
+    mid = w.lerp(s, 0.5) + Vector((0, 0, rig.lift + rig.arch * span))
     tm = (s - w).normalized() * span * 0.24
     return [(w, w - d * 0.01, w + d * span * 0.30), (mid, mid - tm, mid + tm),
             (s, s - (s - mid).normalized() * span * 0.22, s + (s - mid).normalized() * 0.01)]
@@ -516,6 +525,16 @@ def build(cfg=None):
                                sss_radius=(1.0, 0.35, 0.3))
     eye_white = glossy_material("eye_white", (0.90, 0.90, 0.88), 0.18, coat=0.7)
     eye_black = glossy_material("eye_black", (0.004, 0.004, 0.004), 0.1, coat=0.8)
-    w = build_oobie(oobie_skin, eye_white, eye_black, Vector(cfg.get("backW", (0.12, -0.92, 0.50))))
+    w = build_oobie(oobie_skin, eye_white, eye_black, Vector(cfg.get("backW", (0.12, -0.92, 0.50))),
+                    cfg.get("oobieScale", 1.0))
+    if "oobieWristDir" in cfg:          # which way the body leaves the head-hand (default back and up)
+        w.wrist_dir = Vector(cfg["oobieWristDir"])
+    w.lift = cfg.get("oobieLift", w.lift)
+    w.arch = cfg.get("oobieArch", w.arch)
+    w.grip_base = cfg.get("oobieGripBase", w.grip_base)
+    if "oobieRest" in cfg or "oobieSplay" in cfg:   # finger bends while waiting (degrees per joint, base first)
+        bend = cfg.get("oobieRest", [a for a, _, _ in w.poses["rest"][0]])
+        splay = cfg.get("oobieSplay", [0, 0, 0, 0])     # sideways spread per finger, + = toward finger 0's side
+        w.poses["rest"] = [[(bend[0], sp, 0)] + [(a, 0, 0) for a in bend[1:]] for sp in splay]
     b = build_brain(brain_skin, Vector(cfg.get("backB", (-0.10, 0.92, 0.42))))
     return {"w": w, "b": b}

@@ -3,6 +3,10 @@
     python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 53 [--fps 16] [--src-fps 30] [--first 1] [--size 832x480]
     python prep_inputs.py ref IMAGE OUT.png [--size 832x480]
     python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 17 --span 3.2     # 17 frames spread over 3.2 s (preview)
+    python prep_inputs.py control GUIDE_DIR OUT.mp4 --frames 53 --roll 1.19   # add the footage camera's roll
+
+--roll DEG rotates every guide frame about its centre, which is exactly a camera roll (board_camera.py prints the
+footage camera's roll; chess_scene.py cameras have none).
 
 Guide frames are numbered PNGs (Blender's ####.png, 8 or 16 bit). Depth guides are scaled with one shot-wide
 maximum so they do not flicker. Frames are resized to cover SIZE and centre-cropped (same as the reference).
@@ -29,6 +33,14 @@ def fit(img, w, h):
     return r[y0:y0 + h, x0:x0 + w]
 
 
+def roll(img, deg):
+    if not deg:
+        return img
+    ih, iw = img.shape[:2]
+    m = cv2.getRotationMatrix2D((iw / 2, ih / 2), deg, 1.0)
+    return cv2.warpAffine(img, m, (iw, ih), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
 def control(a):
     w, h = map(int, a.size.split("x"))
     files = sorted(Path(a.src).glob("*.png"))
@@ -49,7 +61,7 @@ def control(a):
                 im = cv2.cvtColor(np.clip(im.astype(np.float32) / top * 255, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
             elif im.dtype != np.uint8:
                 im = (im / 257).astype(np.uint8)
-            cv2.imwrite(f"{tmp}/{k:04d}.png", fit(im, w, h))
+            cv2.imwrite(f"{tmp}/{k:04d}.png", fit(roll(im, a.roll), w, h))
         rate = (a.frames - 1) / a.span if a.span else a.fps
         subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-framerate", f"{rate:.6f}", "-i", f"{tmp}/%04d.png",
                         "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "-r", f"{rate:.6f}", a.out],
@@ -75,5 +87,6 @@ if __name__ == "__main__":
     p.add_argument("--first", type=int, default=1)
     p.add_argument("--span", type=float, default=0.0)
     p.add_argument("--size", default="832x480")
+    p.add_argument("--roll", type=float, default=0.0)
     args = p.parse_args()
     (control if args.kind == "control" else ref)(args)
