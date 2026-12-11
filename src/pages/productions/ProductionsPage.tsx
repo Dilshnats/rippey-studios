@@ -24,6 +24,7 @@ import {
   Repeat,
   Scissors,
   Smile,
+  WandSparkles,
   type LucideIcon,
 } from 'lucide-react';
 import { Empty, PageHeader, Thumb } from '@/components/ui/kit';
@@ -62,7 +63,7 @@ const FIX_ICONS: Record<string, LucideIcon> = {
   repeat: Repeat,
   ending: Flag,
 };
-const METHOD_ICONS: Record<string, LucideIcon> = { edit: Scissors, 'local-inpaint': Eraser, '3d': Box };
+const METHOD_ICONS: Record<string, LucideIcon> = { edit: Scissors, 'local-inpaint': Eraser, '3d': Box, genvideo: WandSparkles };
 const DECISION_LABEL: Record<Decision, string> = { keep: 'Keep', fix: 'Fix', replace: 'Replace', move: 'Move', cut: 'Cut' };
 const STATUS_LABEL = { pass: 'Pass', review: 'Your look', fail: 'Fail' } as const;
 const KIND_LABEL: Record<SegmentKind, string> = { original: 'Original', fixed: 'Fixed', '3d': '3D', physics: 'Physics' };

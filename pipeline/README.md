@@ -9,6 +9,7 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | FFmpeg | `RIPPEY_STUDIO_HOME/tools/ffmpeg/bin` or PATH |
 | Blender 5.x | `RIPPEY_STUDIO_HOME/tools/blender*/blender.exe` |
 | Python 3.12 | `pip install chess numpy opencv-python-headless pillow` |
+| ComfyUI (portable) + Wan 2.1 VACE 1.3B, only for `genvideo/` | `RIPPEY_STUDIO_HOME/tools/comfyui`; model files in `RIPPEY_STUDIO_HOME/models` via ComfyUI's `extra_model_paths.yaml`; server at `RIPPEY_COMFY_URL` (default `http://127.0.0.1:8188`) |
 
 ## Tools
 
@@ -21,6 +22,11 @@ Free, local tools for fixing and finishing a film. Media and tools stay outside 
 | `keyframes.py PRODUCTION SHOT [--every 0.5]` | Keyframes from the original at full quality: decodes every frame of the shot losslessly, scores sharpness (motion blur scores low) and keeps the first, the last and the sharpest frame in each half second. Writes `keyframes/SHOT/` (PNGs, `keyframes.json`, `sheet.jpg`); a corrected version goes in `keyframes/SHOT/fixed/` under the same name. The Productions page shows them in the shot panel. |
 | `blender/chess_scene.py` | 3D chess from the game file: wood set, lights, camera keys (or `"camera": {"auto": {}}` to frame each move, `"camera": {"side": {}}` for a steady 3/4 view that never crosses the line between the players), piece moves with lifts, captures, castling, and an optional rigid-body `"slap"`. With `"hands"` every piece is moved by a character's hand (see `hands.py`). Checks the start and every held position against the game before rendering; writes `timing.json` (when each move starts, lands, ends, and with hands each grab's lift and set-down). |
 | `blender/hands.py` | The hands for `chess_scene.py`: Oobie's head-hand (four fat fingers, googly eyes, forearm body) for White and the Brain's small hand on a long thin arm for Black, built from smooth shapes. Plans every ply as reach, grip, lift, carry, set down, let go and go back (captures: the taken piece goes to the capturer's side first; castling: king, then rook), keys every frame, and in a slap shot makes Oobie sweep the board with his head-hand and forearm. `"hands": {"pace": 1.2, "hold": 0.3}` sets the speed. |
+| `camera/board_lines.py`, `board_vp.py`, `board_camera.py` | Matches a 3D camera to footage of the board: finds the square edges, then solves the focal length and pose from them (about 1 px error on S05). Prints a `chess_scene.py` camera key and draws the solved grid over the frame to check. |
+| `blender/depth_pass.py` | A depth guide (near = white) from a saved `chess_scene.py` scene: every frame, same camera and timing, no blur. |
+| `genvideo/prep_inputs.py` | Turns guide frames into a control video at Wan's 16 fps and size, and crops a reference still to match. |
+| `genvideo/comfy_vace.py JOB.json` | Runs a Wan VACE job on the local ComfyUI (control video + reference still + prompt) and writes `JOB.result.json` (time, frames, settings). `--check` shows the GPU and whether the model files are in place. |
+| `genvideo/compare_gen.py` | Original next to the generated shot: `compare.mp4` (same timing) and `compare.jpg` (original, guide, result at five times). |
 | `sfx.py chess TIMING.json OUT.wav` | Synthesised sound (no samples): room tone, wooden piece lifts and landings in time with a render (with hands: at each grab), the slap's clatter. |
 | `assemble.py PRODUCTION CUT.json [--register]` | Builds a new cut from a list of pieces: original shots, mouth-fixed shots (fixed frames replace the original ones, exactly matched), renders. Every frame at full quality, room tone and piece sounds, a fade-out; writes the MP4, a timeline and thumbnails, and adds the cut to `production.json`. |
 
@@ -32,6 +38,16 @@ blender -b --factory-startup -P blender/chess_scene.py -- \
 
 `blender/examples/hands_shot.json` renders the same moves made by the characters' hands.
 
+Local AI video for one shot (ComfyUI running, see the table above):
+
+```sh
+blender -b OUTDIR/scene.blend -P blender/depth_pass.py -- --out DEPTH
+python genvideo/prep_inputs.py control DEPTH COMFY_INPUT/guide.mp4 --frames 53
+python genvideo/prep_inputs.py ref ORIGINAL_FRAME.png COMFY_INPUT/ref.png
+python genvideo/comfy_vace.py job.json        # {"prompt": ..., "control_video": "guide.mp4", "reference_image": "ref.png", ...}
+python genvideo/compare_gen.py OUT --orig FRAMES --orig-first 346 --orig-count 97 --gen "COMFY_OUTPUT/PREFIX_*.png" --guide DEPTH
+```
+
 The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal and AO maps are used.
 
 ## Not here yet
@@ -39,4 +55,4 @@ The chess set is Poly Haven's CC0 "Chess Set" (glTF 2k); only its shapes, normal
 - The hands are simple shapes, not full characters: the one-finger scratch and the Brain's last look still need 3D Oobie and Brain models.
 - Boards seen behind the characters in original shots still show the original (wrong) positions.
 - Music: the original score can't follow the new cut; cuts get room tone and piece sounds only.
-- AI video generation is not connected.
+- Local AI video (Wan VACE 1.3B) runs, but one 3-second try at 832x480 takes about 77 minutes on a GTX 1660 Ti, and it doesn't hold the characters' look yet: test E1 kept the board, the move and the camera, but made Oobie orange and thin. Paid or cloud models are not connected.

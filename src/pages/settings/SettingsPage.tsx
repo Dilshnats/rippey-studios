@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, Cloud, Database, Download, HardDrive, Keyboard, Settings, ShieldCheck, Upload } from 'lucide-react';
+import { Bot, Cloud, Cpu, Database, Download, HardDrive, Keyboard, Settings, ShieldCheck, Upload } from 'lucide-react';
 import { FileButton, PageHeader, SoonBadge } from '@/components/ui/kit';
 import { toast } from '@/components/ui/overlays';
 import { NamedIcon } from '@/components/ui/iconMap';
@@ -8,6 +8,7 @@ import { useLive } from '@/storage/hooks';
 import { list, listAssets, listProjects } from '@/storage/repo';
 import { CAPABILITY_INFO, type AiCapability } from '@/ai/types';
 import { listProviders } from '@/ai/registry';
+import { fetchComfyStatus, type ComfyStatus } from '@/ai/comfyLocal';
 import { saveBlob } from '@/lib/download';
 import { formatBytes } from '@/lib/time';
 
@@ -172,6 +173,69 @@ function AiPanel() {
   );
 }
 
+const COMFY_LABEL = { running: 'Running', offline: 'Not running', unavailable: 'Studio PC only' } as const;
+
+/** ComfyUI on the studio PC (pipeline/genvideo): real status from the dev server, checked every 5 s. */
+function LocalGenPanel() {
+  const [s, setS] = useState<ComfyStatus | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    let timer = 0;
+    const load = async () => {
+      try {
+        const next = await fetchComfyStatus(ctl.signal);
+        setS(next);
+        if (next.state !== 'unavailable') timer = window.setTimeout(() => void load(), 5000);
+      } catch {
+        // aborted on unmount
+      }
+    };
+    void load();
+    return () => {
+      ctl.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+  const up = s?.state === 'running';
+  return (
+    <div className="panel">
+      <h2>
+        <Cpu size={15} /> Local video models {s && <span className={`badge ${up ? 'ok' : 'off'}`}>{COMFY_LABEL[s.state]}</span>}
+      </h2>
+      <div className="keys">
+        <div data-tip="Runs on this PC's GPU, free">
+          <span>ComfyUI</span>
+          <span className="dim">{s?.version ?? '—'}</span>
+        </div>
+        {s?.gpu && (
+          <div>
+            <span>GPU</span>
+            <span className="dim">
+              {s.gpu}
+              {s.vramTotalGb ? ` · ${s.vramFreeGb ?? '?'} of ${s.vramTotalGb} GB free` : ''}
+            </span>
+          </div>
+        )}
+        {(s?.models ?? []).map((m) => (
+          <div key={m.file} data-tip={m.file}>
+            <span>{m.label}</span>
+            <span className="dim">{up ? (m.present ? 'Installed' : 'Missing') : '—'}</span>
+          </div>
+        ))}
+        {up && (
+          <div>
+            <span>Queue</span>
+            <span className="dim">
+              {s.running ? 'Generating' : 'Idle'}
+              {s.pending ? ` · ${s.pending} waiting` : ''}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   return (
     <div className="page">
@@ -181,6 +245,7 @@ export default function SettingsPage() {
           <StoragePanel />
           <BackupPanel />
           <AiPanel />
+          <LocalGenPanel />
           <div className="panel">
             <h2>
               <Cloud size={15} /> Cloud sync <SoonBadge />

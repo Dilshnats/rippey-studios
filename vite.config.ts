@@ -148,10 +148,49 @@ function productions(): Plugin {
   };
 }
 
+/**
+ * Dev server and local preview only: a read-only view of the local ComfyUI server that pipeline/genvideo uses
+ * (RIPPEY_COMFY_URL, default http://127.0.0.1:8188) at /__rippey/comfy/<endpoint>, so the studio can show whether
+ * local generation is ready. Only status, queue and model-list endpoints are passed through; 503 = not running.
+ */
+function comfy(): Plugin {
+  const base = (process.env.RIPPEY_COMFY_URL ?? 'http://127.0.0.1:8188').replace(/\/+$/, '');
+  const allowed = /^(system_stats|queue|models\/(diffusion_models|text_encoders|vae|loras))$/;
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    const rel = (req.url ?? '/').split('?')[0].replace(/^\/+/, '');
+    res.setHeader('cache-control', 'no-store');
+    if (req.method !== 'GET' || req.headers['sec-fetch-site'] === 'cross-site' || !allowed.test(rel)) {
+      res.statusCode = req.method !== 'GET' ? 405 : 403;
+      res.end();
+      return;
+    }
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    try {
+      const r = await fetch(`${base}/${rel}`, { signal: AbortSignal.timeout(3000) });
+      const body = await r.json();
+      if (rel === 'system_stats' && body?.system) delete body.system.argv; // local folder paths
+      res.statusCode = r.status;
+      res.end(JSON.stringify(body));
+    } catch {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: 'ComfyUI is not running' }));
+    }
+  };
+  return {
+    name: 'rippey-comfy',
+    configureServer(server) {
+      server.middlewares.use('/__rippey/comfy', (req, res) => void handle(req, res));
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use('/__rippey/comfy', (req, res) => void handle(req, res));
+    },
+  };
+}
+
 export default defineConfig({
   // GitHub Pages serves the site under /rippey-studios/; local dev and preview stay at /.
   base: process.env.PAGES_BASE ?? '/',
-  plugins: [react(), devSave(), productions()],
+  plugins: [react(), devSave(), productions(), comfy()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
