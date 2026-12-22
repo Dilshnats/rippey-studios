@@ -21,7 +21,13 @@ def args():
     p.add_argument("--frame", type=int)
     p.add_argument("--size", type=int, default=480, choices=range(128, 1025), metavar="128..1024")
     p.add_argument("--front", choices=["-Y", "+Y", "-X", "+X"], default="-Y")
-    return p.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    tokens = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    # Negative axis labels are values, not option flags.
+    for i in range(len(tokens) - 1):
+        if tokens[i] == "--front" and tokens[i + 1] in ("-Y", "-X"):
+            tokens[i:i + 2] = [f"--front={tokens[i + 1]}"]
+            break
+    return p.parse_args(tokens)
 
 def limits(points):
     return [[min(p[i] for p in points) for i in range(3)],
@@ -144,7 +150,7 @@ def main():
             "name": obj.name, "collections": sorted(c.name for c in obj.users_collection),
             "parent": obj.parent.name if obj.parent else None,
             "vertices": len(obj.data.vertices), "polygons": len(obj.data.polygons),
-            "evaluated_vertices": len(ev.data.vertices), "bounds": bound(ev),
+            "evaluated_vertices": len(ev.data.vertices), "evaluated_polygons": len(ev.data.polygons), "bounds": bound(ev),
             "materials": [m.material.name if m.material else None for m in obj.material_slots],
             "modifiers": [{"name": m.name, "type": m.type} for m in obj.modifiers],
             "hide_render": obj.hide_render, "hide_viewport": obj.hide_viewport,
@@ -162,7 +168,9 @@ def main():
             raise ValueError(f"No matching meshes for {spec}")
         groups.append((label, found))
     records = []
-    for x, y in combinations(items, 2):
+    # Keep widget/edge-only mesh objects in inventory, not in overlap screening.
+    surfaced = [item for item in items if item["evaluated_polygons"] > 0]
+    for x, y in combinations(surfaced, 2):
         ratio = overlap(x["bounds"], y["bounds"])
         if ratio >= 0.85:
             records.append({"a": x["name"], "b": y["name"], "smaller_box_overlap": round(ratio, 4),
@@ -171,9 +179,15 @@ def main():
     report = {
         "schema": 1, "blender": bpy.app.version_string, "frame": src.frame_current,
         "scene": src.name, "mesh_count": len(items), "objects": items,
+        "overlap_mesh_count": len(surfaced), "excluded_surface_less_mesh_count": len(items) - len(surfaced),
         "high_bounds_overlap_count": len(records), "high_bounds_overlap_candidates": records[:200],
         "warning": "Bounding box overlap is a screening heuristic, NOT proof of mesh intersection, duplicate geometry or origin. Joint overlaps and nested mask/body geometry can be intentional.",
-        "groups": [{"label": l, "objects": [o.name for o in obs]} for l, obs in groups],
+        "groups": [{"label": l, "objects": [o.name for o in obs],
+                    "hidden_members": [{"name": o.name, "hide_render": o.hide_render,
+                                        "hide_viewport": o.hide_viewport,
+                                        "visible_in_view_layer": o.visible_get()}
+                                       for o in obs if o.hide_render or o.hide_viewport or not o.visible_get()]}
+                   for l, obs in groups],
         "previews": [],
     }
     report_path = out / "report.json"
