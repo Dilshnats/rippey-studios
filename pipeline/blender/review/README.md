@@ -23,11 +23,15 @@ blender -b /path/to/character.blend --disable-autoexec --python-exit-code 1 -t 2
 
 Group selectors are exact collection names (recursive), object-name prefixes, or
 exact object names. Use one selector per candidate; choose disjoint candidates.
-Set --front to +Y, -X or +X if needed and --frame to the desired neutral frame.
+Set --front=+Y, --front=-X or --front=+X if needed and --frame to the desired neutral frame. Negative axis values also work with a separate space; the equals syntax is unambiguous.
 The inspector shows evaluated mesh copies with common orthographic scale and
 four angles. It does not save these temporary scenes or change rigging. Its
 bounds overlap scan is a heuristic for possible overlap, not collision analysis.
 It does not detect all types of intersections or automatically fix anything.
+Inventory includes edge-only widgets but overlap screening excludes meshes with no
+evaluated polygons. Explicit groups include hidden members (for example an unmasked
+face); the report lists those members and their source visibility. Select intended
+objects deliberately rather than relying on scene visibility.
 
 ## Agent-to-agent handoff
 
